@@ -1,0 +1,23 @@
+<form class="md-header__option" data-md-component="palette" hidden>
+  {% for option in config.theme.palette %}
+    <input type="radio" class="md-option" name="__palette" id="__palette_{{ loop.index0 }}"
+      data-md-color-media="{{ option.media }}" data-md-color-scheme="{{ option.scheme }}"
+      data-md-color-primary="{{ option.primary }}" data-md-color-accent="{{ option.accent }}">
+  {% endfor %}
+</form>
+<select class="wiki-style-menu" aria-label="风格切换" title="风格切换" hidden>
+  <option value="0">默认风格</option>
+  <option value="1">红客联盟</option>
+</select>
+<script>
+  (() => {
+    const menu = document.currentScript.previousElementSibling;
+    const palettes = menu.previousElementSibling.elements;
+    const savedPalette = __md_get("__palette");
+    if (savedPalette && palettes[savedPalette.index]) {
+      menu.value = String(savedPalette.index);
+    }
+    menu.addEventListener("change", () => palettes[Number(menu.value)].click());
+    menu.hidden = false;
+  })();
+</script>

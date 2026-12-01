@@ -2,6 +2,7 @@
 
 {% block extrahead %}
   {{ super() }}
+  <style>{% include "wiki-style.css" %}</style>
   {% if page %}
     <style>{% include "visit-counter.css" %}</style>
   {% endif %}

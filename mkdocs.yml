@@ -10,6 +10,15 @@ theme:
   name: material
   custom_dir: web-assets/overrides
   language: zh
+  palette:
+    - media: all
+      scheme: default
+      primary: indigo
+      accent: indigo
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: honker
+      accent: red
   features:
     - navigation.indexes
     - navigation.top
