@@ -20,8 +20,8 @@
 
 .md-nav--primary .md-nav:not(.md-nav--secondary) > .md-nav__list,
 .md-nav--primary > .md-nav__list {
-  & > .md-nav__item > .md-nav__link > .md-ellipsis::before,
-  & > .md-nav__item > .md-nav__container > a > .md-ellipsis::before {
+  & > .md-nav__item > .md-nav__link > .md-ellipsis:not(.wiki-nav-section-label)::before,
+  & > .md-nav__item > .md-nav__container > a > .md-ellipsis:not(.wiki-nav-section-label)::before {
     display: inline-block;
     width: .62rem;
     height: .74rem;
@@ -38,6 +38,16 @@
     height: .58rem;
     clip-path: polygon(0 0, 42% 0, 56% 20%, 100% 20%, 100% 100%, 0 100%);
   }
+}
+
+.wiki-nav-section-icon {
+  display: inline-block;
+  width: .9rem;
+  margin-inline-end: .32rem;
+  text-align: center;
+  font-family: "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif;
+  font-size: .73rem;
+  line-height: 1;
 }
 
 .md-header__button.wiki-discussion-link {
