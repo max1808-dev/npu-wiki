@@ -5,6 +5,13 @@
   {% if page %}
     <style>{% include "visit-counter.css" %}</style>
   {% endif %}
+  {% if page and page.file %}
+    <style>
+      [aria-labelledby="page-feedback"] .utterances {
+        max-width: 100%;
+      }
+    </style>
+  {% endif %}
 {% endblock %}
 
 {% block content %}
