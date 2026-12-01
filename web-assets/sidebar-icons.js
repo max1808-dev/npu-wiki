@@ -65,31 +65,6 @@
 
   setupSidebars();
 
-  const sectionIcons = new Map([
-    ["总览", "🧭"],
-    ["Software Stack", "🧱"],
-    ["SDK", "🧰"],
-    ["图编译器", "🔀"],
-    ["微架构", "⚙️"],
-    ["推理框架", "⚡"],
-  ]);
-  const topLevelItems = ".md-nav--primary > .md-nav__list > .md-nav__item";
-  const labels = document.querySelectorAll(
-    `${topLevelItems} > .md-nav__link > .md-ellipsis, ` +
-    `${topLevelItems} > .md-nav__container > a > .md-ellipsis`,
-  );
-  for (const label of labels) {
-    const symbol = sectionIcons.get(label.textContent.trim());
-    if (!symbol) continue;
-
-    const icon = document.createElement("span");
-    icon.className = "wiki-nav-section-icon";
-    icon.setAttribute("aria-hidden", "true");
-    icon.textContent = symbol;
-    label.classList.add("wiki-nav-section-label");
-    label.prepend(icon);
-  }
-
   const title = document.querySelector(".md-header__title");
   const discussion = document.getElementById("page-feedback");
   if (!title || !discussion) return;
