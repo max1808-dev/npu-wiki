@@ -36,6 +36,9 @@ markdown_extensions:
           class: mermaid
           format: !!python/name:pymdownx.superfences.fence_code_format
 
+extra:
+  waline_server_url: !ENV [WALINE_SERVER_URL, ""]
+
 extra_css:
   - stylesheets/sidebar-icons.css
 extra_javascript:

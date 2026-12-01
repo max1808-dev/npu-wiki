@@ -5,18 +5,14 @@
   {% if page %}
     <style>{% include "visit-counter.css" %}</style>
   {% endif %}
-  {% if page and page.file %}
-    <style>
-      [aria-labelledby="page-feedback"] .utterances {
-        max-width: 100%;
-      }
-    </style>
+  {% if page and page.file and config.extra.waline_server_url %}
+    <link rel="stylesheet" href="https://unpkg.com/@waline/client@v3/dist/waline.css">
   {% endif %}
 {% endblock %}
 
 {% block content %}
   {{ super() }}
-  {% if page and page.file %}
+  {% if page and page.file and config.extra.waline_server_url %}
     {% include "page-feedback.html" %}
   {% endif %}
 {% endblock %}

@@ -24,6 +24,8 @@ jobs:
       - run: python -m pip install -r requirements.txt
       - run: python scripts/export_wiki.py
       - run: python -m mkdocs build
+        env:
+          WALINE_SERVER_URL: ${{ vars.WALINE_SERVER_URL }}
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site

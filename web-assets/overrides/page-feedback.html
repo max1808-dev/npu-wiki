@@ -1,15 +1,18 @@
-{% set feedback_title = "页面反馈：" ~ page.title %}
-{% set feedback_body = "页面：" ~ page.canonical_url ~ "\n\n反馈内容：\n" %}
 <section aria-labelledby="page-feedback">
   <hr>
-  <h2 id="page-feedback">评论与反馈</h2>
-  <p>使用 GitHub 账号发表评论，或<a href="{{ config.repo_url }}/issues/new?title={{ feedback_title | urlencode }}&amp;body={{ feedback_body | urlencode }}">到 GitHub 提交页面反馈</a>。</p>
-  <script
-    src="https://utteranc.es/client.js"
-    repo="{{ config.repo_name }}"
-    issue-term="pathname"
-    theme="github-light"
-    crossorigin="anonymous"
-    async
-  ></script>
+  <h2 id="page-feedback">页面讨论</h2>
+  <div id="waline-comments"></div>
+  <script type="module">
+    import { init } from 'https://unpkg.com/@waline/client@v3/dist/waline.js';
+
+    init({
+      el: '#waline-comments',
+      serverURL: {{ config.extra.waline_server_url | tojson }},
+      path: new URL({{ page.canonical_url | tojson }}).pathname,
+      lang: 'zh-CN',
+      login: 'disable',
+      meta: [],
+      requiredMeta: [],
+    });
+  </script>
 </section>
