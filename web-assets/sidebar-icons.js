@@ -65,6 +65,23 @@
 
   setupSidebars();
 
+  const sectionIcons = new Map(
+    Array.from(document.querySelectorAll("template[data-wiki-nav-section]"), template =>
+      [template.dataset.wikiNavSection, template.content],
+    ),
+  );
+  const topItems = ".md-nav--primary > .md-nav__list > .md-nav__item";
+  const labels = document.querySelectorAll(
+    `${topItems} > .md-nav__link > .md-ellipsis, ` +
+    `${topItems} > .md-nav__container > a > .md-ellipsis`,
+  );
+  for (const label of labels) {
+    const icon = sectionIcons.get(label.textContent.trim());
+    if (!icon) continue;
+    label.classList.add("wiki-nav-section-label");
+    label.prepend(icon.cloneNode(true));
+  }
+
   const title = document.querySelector(".md-header__title");
   const discussion = document.getElementById("page-feedback");
   if (!title || !discussion) return;
