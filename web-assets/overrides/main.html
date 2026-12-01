@@ -7,6 +7,13 @@
   {% endif %}
 {% endblock %}
 
+{% block content %}
+  {{ super() }}
+  {% if page and page.file %}
+    {% include "page-feedback.html" %}
+  {% endif %}
+{% endblock %}
+
 {% block scripts %}
   {{ super() }}
   {% if page %}
