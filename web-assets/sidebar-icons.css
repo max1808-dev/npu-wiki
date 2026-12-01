@@ -2,7 +2,7 @@
   display: none;
 }
 
-.wiki-discussion-link {
+.md-header__button.wiki-discussion-link {
   display: grid;
   place-items: center;
   flex: 0 0 auto;
