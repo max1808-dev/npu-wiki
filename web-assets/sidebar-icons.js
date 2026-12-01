@@ -64,4 +64,20 @@
   }
 
   setupSidebars();
+
+  const title = document.querySelector(".md-header__title");
+  const discussion = document.getElementById("page-feedback");
+  if (!title || !discussion) return;
+
+  const link = document.createElement("a");
+  link.className = "md-header__button md-icon wiki-discussion-link";
+  link.href = "#page-feedback";
+  link.title = "跳到本页评论";
+  link.setAttribute("aria-label", link.title);
+
+  const icon = document.createElement("span");
+  icon.className = "wiki-discussion-icon";
+  icon.setAttribute("aria-hidden", "true");
+  link.append(icon);
+  (title.parentElement.querySelector(".wiki-sidebar-controls") || title).after(link);
 })();
