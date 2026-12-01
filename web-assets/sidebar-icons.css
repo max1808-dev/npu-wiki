@@ -2,6 +2,44 @@
   display: none;
 }
 
+.md-nav--primary > .md-nav__list > .md-nav__item:nth-child(4n + 1) {
+  --wiki-nav-icon-color: #3b82f6;
+}
+
+.md-nav--primary > .md-nav__list > .md-nav__item:nth-child(4n + 2) {
+  --wiki-nav-icon-color: #0d9488;
+}
+
+.md-nav--primary > .md-nav__list > .md-nav__item:nth-child(4n + 3) {
+  --wiki-nav-icon-color: #d97706;
+}
+
+.md-nav--primary > .md-nav__list > .md-nav__item:nth-child(4n) {
+  --wiki-nav-icon-color: #8b5cf6;
+}
+
+.md-nav--primary .md-nav:not(.md-nav--secondary) > .md-nav__list,
+.md-nav--primary > .md-nav__list {
+  & > .md-nav__item > .md-nav__link > .md-ellipsis::before,
+  & > .md-nav__item > .md-nav__container > a > .md-ellipsis::before {
+    display: inline-block;
+    width: .62rem;
+    height: .74rem;
+    margin-inline-end: .34rem;
+    vertical-align: -.1rem;
+    background-color: var(--wiki-nav-icon-color);
+    clip-path: polygon(0 0, 65% 0, 100% 30%, 100% 100%, 0 100%, 0 0,
+      15% 15%, 15% 85%, 85% 85%, 85% 40%, 57% 40%, 57% 15%, 15% 15%);
+    content: "";
+  }
+
+  & > .md-nav__item--nested > .md-nav__link > .md-ellipsis::before,
+  & > .md-nav__item--nested > .md-nav__container > a > .md-ellipsis::before {
+    height: .58rem;
+    clip-path: polygon(0 0, 42% 0, 56% 20%, 100% 20%, 100% 100%, 0 100%);
+  }
+}
+
 .md-header__button.wiki-discussion-link {
   display: grid;
   place-items: center;
