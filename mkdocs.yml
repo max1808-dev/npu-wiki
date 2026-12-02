@@ -50,7 +50,7 @@ extra:
   waline_server_url: !ENV [WALINE_SERVER_URL, ""]
 
 extra_css:
-  - stylesheets/sidebar-icons.css?v=windowed-editor
+  - stylesheets/sidebar-icons.css?v=inplace-editor
 extra_javascript:
-  - javascripts/sidebar-icons.js?v=windowed-editor
+  - javascripts/sidebar-icons.js?v=inplace-editor
   - https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-chtml.js

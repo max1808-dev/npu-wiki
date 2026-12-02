@@ -7,7 +7,7 @@
   <div id="wiki-discussion-editor"></div>
   <p role="status"></p>
   <template id="wiki-managed-editor-template">
-    <dialog id="wiki-managed-editor" class="wiki-editor">
+    <div id="wiki-managed-editor" class="wiki-editor" hidden>
       <div class="wiki-editor__workspace">
         <div class="wiki-editor__toolbar">
           <button type="button" autofocus>退出编辑</button>
@@ -15,6 +15,6 @@
         </div>
         <div id="wiki-managed-editor-frame"></div>
       </div>
-    </dialog>
+    </div>
   </template>
 </section>

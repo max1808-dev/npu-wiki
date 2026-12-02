@@ -120,7 +120,7 @@
     const template = document.getElementById("wiki-managed-editor-template");
     const modal = template.content.firstElementChild.cloneNode(true);
     modal.setAttribute("aria-label", `${entry.title}（编辑）`);
-    documentPage.append(modal);
+    editor.after(modal);
     const mount = modal.querySelector("#wiki-managed-editor-frame");
     const editStatus = modal.querySelector("[role=status]");
     modal.addEventListener("wiki-editor-open", () => startEditing(entry, path, loadContent, mount, editStatus));
@@ -166,8 +166,7 @@
     }
     showReading();
     if (mode === "edit") {
-      modal.showModal();
-      modal.dispatchEvent(new Event("wiki-editor-open"));
+      modal.dispatchEvent(new Event("wiki-editor-start"));
     }
   }
 

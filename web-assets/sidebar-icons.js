@@ -76,8 +76,8 @@
     openEditor.className = "wiki-toolbar-icon";
     openEditor.title = "编辑";
     openEditor.setAttribute("aria-label", "编辑");
-    openEditor.setAttribute("aria-haspopup", "dialog");
     openEditor.setAttribute("aria-controls", editor.id);
+    openEditor.setAttribute("aria-expanded", "false");
     const editIcon = document.createElement("span");
     editIcon.className = "wiki-edit-icon";
     editIcon.setAttribute("aria-hidden", "true");
@@ -87,18 +87,29 @@
 
     const frame = editor.querySelector("iframe");
     const closeEditor = editor.querySelector("button");
-    openEditor.addEventListener("click", () => {
+    const reader = editor.previousElementSibling;
+    function startEditing() {
+      if (!editor.hidden) return;
       if (frame && !frame.hasAttribute("src")) frame.src = frame.dataset.src;
-      editor.showModal();
+      reader.hidden = true;
+      editor.hidden = false;
+      openEditor.setAttribute("aria-expanded", "true");
       editor.dispatchEvent(new Event("wiki-editor-open"));
-    });
-    function requestClose() {
-      if (editor.dispatchEvent(new Event("cancel", { cancelable: true }))) editor.close();
+      closeEditor.focus();
     }
+    function requestClose() {
+      if (editor.hidden || !editor.dispatchEvent(new Event("cancel", { cancelable: true }))) return;
+      editor.hidden = true;
+      reader.hidden = false;
+      openEditor.setAttribute("aria-expanded", "false");
+      editor.dispatchEvent(new Event("close"));
+      openEditor.focus();
+    }
+    openEditor.addEventListener("click", () => editor.hidden ? startEditing() : requestClose());
+    editor.addEventListener("wiki-editor-start", startEditing);
     closeEditor.addEventListener("click", requestClose);
-    editor.addEventListener("close", () => openEditor.focus());
   }
-  setupEditor(document.querySelector("dialog[data-wiki-editor]"));
+  setupEditor(document.querySelector("[data-wiki-editor]"));
   document.addEventListener("wiki-editor-ready", event => setupEditor(event.target));
 
   const sectionIcons = new Map(
