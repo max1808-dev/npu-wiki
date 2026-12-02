@@ -65,6 +65,36 @@
 
   setupSidebars();
 
+  const editor = document.querySelector("dialog[data-wiki-editor]");
+  const headerTitle = document.querySelector(".md-header__title");
+  if (editor && headerTitle) {
+    const openEditor = document.createElement("button");
+    openEditor.type = "button";
+    openEditor.className = "md-header__button wiki-edit-button";
+    openEditor.textContent = "编辑";
+    openEditor.setAttribute("aria-haspopup", "dialog");
+    openEditor.setAttribute("aria-controls", editor.id);
+    headerTitle.after(openEditor);
+
+    const frame = editor.querySelector("iframe");
+    const closeEditor = editor.querySelector("button");
+    openEditor.addEventListener("click", () => {
+      if (!frame.hasAttribute("src")) frame.src = frame.dataset.src;
+      editor.showModal();
+      editor.requestFullscreen?.().catch(() => {
+        // The dialog and its close button still work without fullscreen.
+      });
+    });
+    closeEditor.addEventListener("click", () => editor.close());
+    editor.addEventListener("fullscreenchange", () => {
+      if (editor.open && document.fullscreenElement === null) editor.close();
+    });
+    editor.addEventListener("close", () => {
+      if (document.fullscreenElement === editor) document.exitFullscreen().catch(() => {});
+      openEditor.focus();
+    });
+  }
+
   const sectionIcons = new Map(
     Array.from(document.querySelectorAll("template[data-wiki-nav-section]"), template =>
       [template.dataset.wikiNavSection, template.content],
