@@ -52,5 +52,5 @@ extra:
 extra_css:
   - stylesheets/sidebar-icons.css?v=toolbar-spacing
 extra_javascript:
-  - javascripts/sidebar-icons.js?v=toolbar-groups
+  - javascripts/sidebar-icons.js?v=shared-editor
   - https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-chtml.js

@@ -68,9 +68,9 @@
 
   setupSidebars();
 
-  const editor = document.querySelector("dialog[data-wiki-editor]");
   const documentActions = document.querySelector(".wiki-document-actions");
-  if (editor && documentActions) {
+  function setupEditor(editor) {
+    if (!editor || !documentActions) return;
     const openEditor = document.createElement("button");
     openEditor.type = "button";
     openEditor.className = "wiki-toolbar-icon";
@@ -82,27 +82,34 @@
     editIcon.className = "wiki-edit-icon";
     editIcon.setAttribute("aria-hidden", "true");
     openEditor.append(editIcon);
-    documentActions.append(openEditor);
+    const comments = documentActions.querySelector('a[href="#page-feedback"]');
+    documentActions.insertBefore(openEditor, comments);
 
     const frame = editor.querySelector("iframe");
     const closeEditor = editor.querySelector("button");
     const workspace = editor.querySelector(".wiki-editor__workspace");
     openEditor.addEventListener("click", () => {
-      if (!frame.hasAttribute("src")) frame.src = frame.dataset.src;
+      if (frame && !frame.hasAttribute("src")) frame.src = frame.dataset.src;
       editor.showModal();
       workspace.requestFullscreen?.().catch(() => {
         // The dialog and its close button still work without fullscreen.
       });
+      editor.dispatchEvent(new Event("wiki-editor-open"));
     });
-    closeEditor.addEventListener("click", () => editor.close());
+    function requestClose() {
+      if (editor.dispatchEvent(new Event("cancel", { cancelable: true }))) editor.close();
+    }
+    closeEditor.addEventListener("click", requestClose);
     editor.addEventListener("fullscreenchange", () => {
-      if (editor.open && document.fullscreenElement === null) editor.close();
+      if (editor.open && document.fullscreenElement === null) requestClose();
     });
     editor.addEventListener("close", () => {
       if (document.fullscreenElement === workspace) document.exitFullscreen().catch(() => {});
       openEditor.focus();
     });
   }
+  setupEditor(document.querySelector("dialog[data-wiki-editor]"));
+  document.addEventListener("wiki-editor-ready", event => setupEditor(event.target));
 
   const sectionIcons = new Map(
     Array.from(document.querySelectorAll("template[data-wiki-nav-section]"), template =>

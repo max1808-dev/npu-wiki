@@ -9,14 +9,113 @@ async function hash(value) {
 const isId = value => typeof value === "string" && /^[a-f0-9-]{36}$/.test(value);
 const isSessionKey = value => typeof value === "string" && value.length > 0 && value.length <= 512;
 
-async function documents(request, db, headers, reply, path) {
+const repository = "max1808-dev/npu-wiki";
+const githubBranch = "main";
+
+function base64(text) {
+  const bytes = new TextEncoder().encode(text);
+  let binary = "";
+  for (let offset = 0; offset < bytes.length; offset += 8192) {
+    binary += String.fromCharCode(...bytes.subarray(offset, offset + 8192));
+  }
+  return btoa(binary);
+}
+
+async function syncGitHub(token, row, removing) {
+  const path = `设计讨论/_wiki-sync/${row.id}.md`;
+  const encodedPath = path.split("/").map(encodeURIComponent).join("/");
+  const endpoint = `https://api.github.com/repos/${repository}/contents/${encodedPath}`;
+  const headers = {
+    Authorization: `Bearer ${token}`,
+    Accept: "application/vnd.github+json",
+    "X-GitHub-Api-Version": "2022-11-28",
+    "User-Agent": "NPU-Wiki-discussion-sync",
+    "Content-Type": "application/json",
+  };
+  const marker = `<!-- npu-wiki-discussion:${row.id} -->\n`;
+  const response = await fetch(`${endpoint}?ref=${githubBranch}`, { headers, signal: AbortSignal.timeout(10000) });
+  let sha;
+  let existing;
+  if (response.ok) {
+    const file = await response.json();
+    existing = file.content?.replace(/\s/g, "");
+    if (file.type !== "file" || file.encoding !== "base64" || !existing ||
+        !atob(existing.slice(0, Math.ceil(marker.length / 3) * 4)).startsWith(marker)) {
+      throw new Error("GitHub 同路径已有其他文件，操作已停止。");
+    }
+    sha = file.sha;
+  } else if (response.status !== 404) {
+    throw new Error("无法读取 GitHub 备份，请检查 Worker 的仓库写入授权。");
+  }
+
+  const url = `https://github.com/${repository}/blob/${githubBranch}/${encodedPath}`;
+  if (removing && !sha) return { url };
+  let content;
+  if (!removing) {
+    const title = row.title.replace(/[\r\n]/g, " ").replace(/[\\`*_{}\[\]<>()#!]/g, "\\$&");
+    const body = row.content ? new TextDecoder().decode(Uint8Array.from(row.content)) : "";
+    content = base64(`${marker}# ${title}\n\n${body}\n`);
+    if (existing === content) return { url, unchanged: true };
+  }
+  const result = await fetch(endpoint, {
+    method: removing ? "DELETE" : "PUT",
+    headers,
+    signal: AbortSignal.timeout(10000),
+    body: JSON.stringify({
+      message: `docs: ${removing ? "remove" : "sync"} wiki discussion ${row.id}`,
+      branch: githubBranch, sha, content,
+    }),
+  });
+  if (!result.ok) throw new Error(`GitHub 未完成${removing ? "删除" : "同步"}，请稍后重试（HTTP ${result.status}）。`);
+  return { url };
+}
+
+async function manageGitHub(env, id, key, removing, reply) {
+  const db = env.DB;
+  const owner = await hash(key);
+  const lock = crypto.randomUUID();
+  const now = Math.floor(Date.now() / 1000);
+  const locked = await db.prepare(
+    "UPDATE discussion_documents SET github_lock = ?, github_lock_until = ? WHERE id = ? AND rename_hash = ? AND (github_lock_until IS NULL OR github_lock_until < ?)"
+  ).bind(lock, now + 120, id, owner, now).run();
+  if (!locked.meta.changes) {
+    const row = await db.prepare("SELECT id FROM discussion_documents WHERE id = ? AND rename_hash = ?").bind(id, owner).first();
+    return row ? reply({ error: "这篇文档正在同步或删除，请稍后重试。" }, 409)
+      : reply({ error: "没有管理权限或文档已删除" }, 403);
+  }
+  try {
+    const row = await db.prepare("SELECT id, title, content, github_sync_started FROM discussion_documents WHERE id = ? AND github_lock = ?")
+      .bind(id, lock).first();
+    if (!removing || row.github_sync_started) {
+      if (!env.DISCUSSION_GITHUB_TOKEN) return reply({ error: "Worker 尚未配置 GitHub 同步授权。" }, 503);
+      if (!removing && !row.github_sync_started) {
+        // Record intent before the network request so even an interrupted sync can be cleaned up.
+        await db.prepare("UPDATE discussion_documents SET github_sync_started = 1 WHERE id = ? AND github_lock = ?")
+          .bind(id, lock).run();
+      }
+      const result = await syncGitHub(env.DISCUSSION_GITHUB_TOKEN, row, removing);
+      if (!removing) return reply(result);
+    }
+    await db.prepare("DELETE FROM discussion_documents WHERE id = ? AND github_lock = ?").bind(id, lock).run();
+    return reply({ deleted: true });
+  } catch (error) {
+    return reply({ error: error instanceof TypeError || error?.name === "TimeoutError"
+      ? "GitHub 连接暂时不可用，请重试。" : error.message }, 502);
+  } finally {
+    await db.prepare("UPDATE discussion_documents SET github_lock = NULL, github_lock_until = NULL WHERE id = ? AND github_lock = ?")
+      .bind(id, lock).run();
+  }
+}
+
+async function documents(request, env, headers, reply, path) {
+  const db = env.DB;
   const [, , id, action] = path.split("/");
   if (id && !isId(id)) return reply({ error: "文档不存在" }, 404);
   if (!id && request.method === "GET") {
     const { results } = await db.prepare(
       "SELECT id, title, COALESCE(updated_at, created_at) AS updated_at FROM discussion_documents ORDER BY updated_at DESC, id"
     ).all();
-    return reply(results);
+    return reply(results.map(row => ({ ...row, github_sync_enabled: Boolean(env.DISCUSSION_GITHUB_TOKEN) })));
   }
   if (id && request.method === "GET") {
     if (action === "content") {
@@ -71,11 +170,9 @@ async function documents(request, db, headers, reply, path) {
     const row = await db.prepare("SELECT edit_key, view_key FROM discussion_documents WHERE id = ?").bind(id).first();
     return row ? reply(row) : reply({ error: "文档不存在" }, 404);
   }
-  if (id && !action && request.method === "DELETE") {
-    if (!isId(data?.key)) return reply({ error: "删除凭据无效" }, 400);
-    const result = await db.prepare("DELETE FROM discussion_documents WHERE id = ? AND rename_hash = ?")
-      .bind(id, await hash(data.key)).run();
-    return result.meta.changes ? reply({ deleted: true }) : reply({ error: "没有删除权限或文档已删除" }, 403);
+  if (id && ((!action && request.method === "DELETE") || (action === "github" && request.method === "POST"))) {
+    if (!isId(data?.key)) return reply({ error: "管理凭据无效" }, 400);
+    return manageGitHub(env, id, data.key, request.method === "DELETE", reply);
   }
   const title = typeof data?.title === "string" ? data.title.trim() : "";
   if (!title || title.length > 100 || !isId(data?.key)) return reply({ error: "标题或创建凭据无效" }, 400);
@@ -105,12 +202,12 @@ export default {
     };
     const reply = (value, status = 200) => Response.json(value, { status, headers });
     const path = new URL(request.url).pathname;
-    const isDocument = /^\/documents(?:\/[^/]+(?:\/(?:content|session))?)?$/.test(path);
+    const isDocument = /^\/documents(?:\/[^/]+(?:\/(?:content|session|github))?)?$/.test(path);
     if (path !== "/discussions" && !isDocument) return reply({ error: "页面不存在" }, 404);
     if (request.method === "OPTIONS") return new Response(null, { status: 204, headers });
 
     try {
-      if (isDocument) return await documents(request, env.DB, headers, reply, path);
+      if (isDocument) return await documents(request, env, headers, reply, path);
       if (request.method === "GET") {
         const { results } = await env.DB.prepare(
           "SELECT id, title, view_url, edit_url, COALESCE(updated_at, created_at) AS updated_at FROM discussions ORDER BY updated_at DESC, id"

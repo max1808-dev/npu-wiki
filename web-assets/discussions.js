@@ -62,6 +62,21 @@
     open(null, crypto.randomUUID());
   });
 
+  if (navigation && directoryLink?.closest(".md-nav__item--nested")) {
+    const item = document.createElement("li");
+    item.className = "md-nav__item";
+    const link = document.createElement("a");
+    link.className = "md-nav__link";
+    link.href = directory.href;
+    if (list && !selectedId) link.setAttribute("aria-current", "page");
+    const label = document.createElement("span");
+    label.className = "md-ellipsis";
+    label.textContent = "index";
+    link.append(label);
+    item.append(link);
+    navigation.prepend(item);
+  }
+
   function loadIntegration() {
     apiScript ??= new Promise((resolve, reject) => {
       const script = document.createElement("script");
@@ -76,37 +91,23 @@
     return apiScript;
   }
 
-  async function openEditor(entry, mode) {
+  function openDocument(entry, mode) {
     if (!documentPage || !editor) return;
-    const revision = { unsaved: false };
-    activeEditor = revision;
     const path = `${documents}/${entry.id}`;
-    const editing = mode === "edit";
     const pageTitle = list.closest("article").querySelector("h1");
     pageTitle.textContent = entry.title;
     document.title = `${entry.title} - NPU Wiki`;
     list.hidden = true;
     documentPage.hidden = false;
-    const editLink = document.createElement("a");
-    editLink.className = "wiki-toolbar-icon";
-    editLink.href = documentURL(entry.id, editing ? "view" : "edit");
-    editLink.title = editing ? "返回阅读" : "编辑";
-    editLink.setAttribute("aria-label", editLink.title);
-    const icon = document.createElement("span");
-    icon.className = "wiki-edit-icon";
-    icon.setAttribute("aria-hidden", "true");
-    editLink.append(icon);
-    document.querySelector(".wiki-document-actions").append(editLink);
-    const status = documentPage.querySelector("[role=status]");
-    status.textContent = "正在打开文档…";
     const loadContent = async () => {
       const response = await fetch(`${path}/content`);
       if (!response.ok) throw new Error("无法加载正文");
       return response.blob();
     };
-    let timeout;
-    try {
-      if (!editing) {
+    async function showReading() {
+      const status = documentPage.querySelector("[role=status]");
+      status.textContent = "正在打开文档…";
+      try {
         const content = await loadContent();
         const frame = document.createElement("iframe");
         frame.className = "wiki-document-frame";
@@ -118,8 +119,44 @@
           ${await content.text()}`;
         editor.replaceChildren(frame);
         status.textContent = "";
-        return;
+      } catch {
+        status.textContent = "无法加载正文，请刷新后重试。";
       }
+    }
+
+    const template = document.getElementById("wiki-managed-editor-template");
+    const modal = template.content.firstElementChild.cloneNode(true);
+    modal.setAttribute("aria-label", `${entry.title}（编辑）`);
+    documentPage.append(modal);
+    const mount = modal.querySelector("#wiki-managed-editor-frame");
+    const editStatus = modal.querySelector("[role=status]");
+    modal.addEventListener("wiki-editor-open", () => startEditing(entry, path, loadContent, mount, editStatus));
+    modal.addEventListener("cancel", event => {
+      if (!activeEditor?.unsaved) return;
+      event.preventDefault();
+      activeEditor.instance?.save?.();
+      editStatus.textContent = "正在保存，请保存完成后再退出。";
+    });
+    modal.addEventListener("close", () => {
+      if (activeEditor?.url) URL.revokeObjectURL(activeEditor.url);
+      activeEditor = undefined;
+      mount.replaceChildren();
+      showReading();
+    });
+    modal.dispatchEvent(new Event("wiki-editor-ready", { bubbles: true }));
+    showReading();
+    if (mode === "edit") {
+      modal.showModal();
+      modal.dispatchEvent(new Event("wiki-editor-open"));
+    }
+  }
+
+  async function startEditing(entry, path, loadContent, mount, status) {
+    const revision = { unsaved: false };
+    activeEditor = revision;
+    status.textContent = "正在打开文档…";
+    let timeout;
+    try {
       const [start, saved, content] = await Promise.all([
         loadIntegration(),
         request(path),
@@ -129,6 +166,7 @@
       let session = saved.edit_key;
       const file = new File([content], "document.html", { type: "text/html" });
       const url = URL.createObjectURL(file);
+      revision.url = url;
       const events = {
         async onNewKey(data, callback) {
           try {
@@ -158,7 +196,7 @@
           if (activeEditor === revision && unsaved) status.textContent = "等待自动保存…";
         },
       };
-      const instance = start(editor.id, {
+      const instance = start(mount.id, {
         document: { url, blob: file, fileType: ".html", title: entry.title,
           key: saved.edit_key || undefined },
         documentType: "pad", mode: "edit", events, autosave: 5,
@@ -167,7 +205,11 @@
       await Promise.race([instance, new Promise((_, reject) => {
         timeout = setTimeout(() => reject(new Error("编辑器加载超时，请重新打开文档。")), 20000);
       })]);
-      if (activeEditor === revision) status.textContent = "";
+      if (activeEditor === revision) {
+        const frame = mount.querySelector("iframe");
+        if (frame) frame.title = `${entry.title}在线编辑器`;
+        status.textContent = "";
+      }
     } catch (error) {
       if (activeEditor === revision) status.textContent = error?.message || "无法打开共编文档，请重试。";
     } finally {
@@ -275,12 +317,34 @@
           rename.type = "button";
           rename.textContent = "重命名";
           rename.addEventListener("click", () => open(entry, renameKey));
+          actions.append(rename);
           const remove = document.createElement("button");
           remove.type = "button";
           remove.textContent = "删除";
+          if (entry.github_sync_enabled) {
+            const sync = document.createElement("button");
+            sync.type = "button";
+            sync.textContent = "同步到 GitHub";
+            sync.addEventListener("click", async () => {
+              sync.disabled = remove.disabled = true;
+              notice.textContent = "正在同步已保存的正文…";
+              try {
+                const result = await request(`${documents}/${entry.id}/github`, "POST", { key: renameKey });
+                const link = document.createElement("a");
+                link.href = result.url;
+                link.textContent = "查看 GitHub 备份";
+                notice.replaceChildren(result.unchanged ? "备份已是最新版本。 " : "已同步到 GitHub。 ", link);
+              } catch (error) {
+                notice.textContent = error.message || "同步失败，请稍后重试。";
+              } finally {
+                sync.disabled = remove.disabled = false;
+              }
+            });
+            actions.append(sync);
+          }
           remove.addEventListener("click", async () => {
             const message = entry.legacy ? "将从 Wiki 目录移除，CryptPad 原文仍可通过原链接打开。"
-              : "文档和已保存的正文将从 Wiki 删除。";
+              : "Wiki 文档及 GitHub 上对应的备份文件将被删除。";
             if (!window.confirm(`删除「${entry.title}」？${message}`)) return;
             remove.disabled = true;
             try {
@@ -294,13 +358,13 @@
               remove.disabled = false;
             }
           });
-          actions.append(rename, remove);
+          actions.append(remove);
         }
       }
       list.replaceChildren(table, notice);
       if (openSelected && selectedId) {
         const selected = managed.find(entry => entry.id === selectedId);
-        if (selected) openEditor(selected, params.get("mode") === "edit" ? "edit" : "view");
+        if (selected) openDocument(selected, params.get("mode") === "edit" ? "edit" : "view");
         else {
           const notice = document.createElement("p");
           notice.textContent = "找不到这篇讨论。";

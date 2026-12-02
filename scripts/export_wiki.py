@@ -19,6 +19,7 @@ CODE = re.compile(
     re.MULTILINE | re.DOTALL,
 )
 HOME = Path("总览.md")
+DISCUSSION_BACKUPS = ROOT / "设计讨论" / "_wiki-sync"
 
 
 def wiki_files():
@@ -28,6 +29,7 @@ def wiki_files():
             name for name in folders
             if not name.startswith(".")
             and not (parent == ROOT and name in PROJECT_DIRS)
+            and parent / name != DISCUSSION_BACKUPS
             and not (parent / name).is_symlink()
         ]
         for name in names:

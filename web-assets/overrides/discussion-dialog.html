@@ -22,7 +22,8 @@
     background: var(--md-default-bg-color);
   }
   #wiki-discussion-dialog::backdrop { background: #0008; }
-  #wiki-discussion-editor iframe { height: 75vh; }
+  #wiki-managed-editor-frame { flex: 1; min-height: 0; }
+  #wiki-managed-editor-frame iframe { display: block; width: 100%; height: 100%; }
   #wiki-discussion-dialog label { display: block; margin-block: .6rem; }
   #wiki-discussion-dialog input {
     display: block;
