@@ -49,7 +49,7 @@ extra:
   waline_server_url: !ENV [WALINE_SERVER_URL, ""]
 
 extra_css:
-  - stylesheets/sidebar-icons.css?v=outline-section-icons
+  - stylesheets/sidebar-icons.css?v=toolbar-groups
 extra_javascript:
-  - javascripts/sidebar-icons.js?v=outline-section-icons
+  - javascripts/sidebar-icons.js?v=toolbar-groups
   - https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-chtml.js

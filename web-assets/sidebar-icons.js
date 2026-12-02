@@ -60,17 +60,20 @@
       updateLayout();
     }
 
-    if (controls.childElementCount) title.after(controls);
+    if (controls.childElementCount) {
+      const appearance = title.parentElement.querySelector(".wiki-appearance-actions");
+      if (appearance) appearance.before(controls);
+    }
   }
 
   setupSidebars();
 
   const editor = document.querySelector("dialog[data-wiki-editor]");
-  const headerTitle = document.querySelector(".md-header__title");
-  if (editor && headerTitle) {
+  const documentActions = document.querySelector(".wiki-document-actions");
+  if (editor && documentActions) {
     const openEditor = document.createElement("button");
     openEditor.type = "button";
-    openEditor.className = "md-header__button wiki-edit-button";
+    openEditor.className = "wiki-toolbar-icon";
     openEditor.title = "编辑";
     openEditor.setAttribute("aria-label", "编辑");
     openEditor.setAttribute("aria-haspopup", "dialog");
@@ -79,7 +82,7 @@
     editIcon.className = "wiki-edit-icon";
     editIcon.setAttribute("aria-hidden", "true");
     openEditor.append(editIcon);
-    headerTitle.after(openEditor);
+    documentActions.append(openEditor);
 
     const frame = editor.querySelector("iframe");
     const closeEditor = editor.querySelector("button");
@@ -118,12 +121,11 @@
     label.prepend(icon.cloneNode(true));
   }
 
-  const title = document.querySelector(".md-header__title");
   const discussion = document.getElementById("page-feedback");
-  if (!title || !discussion) return;
+  if (!documentActions || !discussion) return;
 
   const link = document.createElement("a");
-  link.className = "md-header__button md-icon wiki-discussion-link";
+  link.className = "wiki-toolbar-icon";
   link.href = "#page-feedback";
   link.title = "跳到本页评论";
   link.setAttribute("aria-label", link.title);
@@ -132,5 +134,5 @@
   icon.className = "wiki-discussion-icon";
   icon.setAttribute("aria-hidden", "true");
   link.append(icon);
-  (title.parentElement.querySelector(".wiki-sidebar-controls") || title).after(link);
+  documentActions.append(link);
 })();

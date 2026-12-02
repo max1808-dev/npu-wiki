@@ -45,22 +45,6 @@
   fill: currentColor;
 }
 
-.md-header__button.wiki-discussion-link {
-  display: grid;
-  place-items: center;
-  flex: 0 0 auto;
-  border-radius: .25rem;
-}
-
-.wiki-discussion-link:hover,
-.wiki-discussion-link:focus-visible {
-  background-color: rgba(255, 255, 255, .15);
-}
-
-.wiki-discussion-link:focus-visible {
-  outline: 2px solid currentColor;
-}
-
 .wiki-discussion-icon {
   position: relative;
   width: .95rem;
@@ -98,12 +82,6 @@
 
 #page-feedback {
   scroll-margin-top: 3rem;
-}
-
-.wiki-edit-button {
-  display: grid;
-  place-items: center;
-  cursor: pointer;
 }
 
 .wiki-edit-icon {
@@ -185,8 +163,10 @@
   .wiki-sidebar-controls {
     display: flex;
     flex: 0 0 auto;
-    gap: .4rem;
-    margin-inline-end: .6rem;
+    align-items: center;
+    margin-inline-start: .25rem;
+    padding-inline-start: .25rem;
+    border-inline-start: 1px solid rgba(255, 255, 255, .3);
   }
 
   .wiki-sidebar-controls button {

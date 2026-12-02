@@ -1,30 +1,62 @@
-.wiki-style-menu,
-.wiki-new-discussion {
+.wiki-document-actions {
+  display: flex;
+  align-items: center;
   flex: 0 0 auto;
-  margin-inline: .2rem;
-  padding: .22rem .35rem;
-  border: 1px solid currentColor;
-  border-radius: .2rem;
+}
+
+.wiki-toolbar-icon {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: 1.8rem;
+  height: 1.8rem;
+  border-radius: .25rem;
   color: inherit;
-  background: transparent;
-  font: inherit;
-  font-size: .65rem;
   cursor: pointer;
 }
 
-.wiki-style-menu option {
-  color: var(--md-default-fg-color);
-  background: var(--md-default-bg-color);
+.wiki-toolbar-icon svg {
+  display: block;
+  width: 1rem;
+  height: 1rem;
+  fill: currentColor;
 }
 
-.wiki-new-discussion {
-  white-space: nowrap;
+.wiki-toolbar-icon:hover {
+  background-color: rgba(255, 255, 255, .15);
 }
 
-.wiki-style-menu:focus-visible,
-.wiki-new-discussion:focus-visible {
+.wiki-toolbar-icon:focus-visible,
+.wiki-appearance-actions:has(select:focus-visible) {
   outline: 2px solid currentColor;
-  outline-offset: 2px;
+  outline-offset: 1px;
+}
+
+.wiki-appearance-actions {
+  margin-inline-start: .3rem;
+}
+
+.wiki-appearance-actions[hidden] {
+  display: none;
+}
+
+.wiki-appearance-actions::before {
+  position: absolute;
+  inset-inline-start: -.17rem;
+  height: 1rem;
+  border-inline-start: 1px solid currentColor;
+  opacity: .3;
+  content: "";
+}
+
+.wiki-style-menu {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
 }
 
 [data-md-color-primary="honker"][data-md-color-scheme="slate"] {
