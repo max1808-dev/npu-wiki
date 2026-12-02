@@ -85,21 +85,37 @@
     modeLink.textContent = editing ? "返回阅读" : "编辑";
     const status = documentPage.querySelector("[role=status]");
     status.textContent = "正在打开文档…";
+    const loadContent = async () => {
+      const response = await fetch(`${path}/content`);
+      if (!response.ok) throw new Error("无法加载正文");
+      return response.blob();
+    };
     let timeout;
     try {
+      if (!editing) {
+        const content = await loadContent();
+        const frame = document.createElement("iframe");
+        frame.className = "wiki-document-frame";
+        frame.title = `${entry.title}（阅读）`;
+        frame.setAttribute("sandbox", "");
+        frame.srcdoc = `<!doctype html><meta charset="UTF-8">
+          <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'">
+          <style>body{max-width:52rem;margin:1.5rem auto;padding:0 1rem;line-height:1.6}img{max-width:100%}pre{white-space:pre-wrap}</style>
+          ${await content.text()}`;
+        editor.replaceChildren(frame);
+        status.textContent = "";
+        return;
+      }
       const [start, saved, content] = await Promise.all([
         loadIntegration(),
         request(path),
-        fetch(`${path}/content`).then(response => {
-          if (!response.ok) throw new Error("无法加载正文");
-          return response.blob();
-        }),
+        loadContent(),
       ]);
       if (activeEditor !== revision) return;
       let session = saved.edit_key;
       const file = new File([content], "document.html", { type: "text/html" });
       const url = URL.createObjectURL(file);
-      const events = editing ? {
+      const events = {
         async onNewKey(data, callback) {
           try {
             const keys = await request(`${path}/session`, "POST", {
@@ -127,11 +143,11 @@
           revision.unsaved = unsaved;
           if (activeEditor === revision && unsaved) status.textContent = "等待自动保存…";
         },
-      } : {};
+      };
       const instance = start(editor.id, {
         document: { url, blob: file, fileType: ".html", title: entry.title,
-          key: (editing ? saved.edit_key : saved.view_key) || undefined },
-        documentType: "pad", mode, events, autosave: 5,
+          key: saved.edit_key || undefined },
+        documentType: "pad", mode: "edit", events, autosave: 5,
       });
       revision.instance = instance;
       await Promise.race([instance, new Promise((_, reject) => {

@@ -39,7 +39,7 @@
   {{ super() }}
   {% if config.extra.discussion_api_url %}
     {% include "discussion-dialog.html" %}
-    <script src="{{ 'javascripts/discussions.js' | url }}?v=discussion-page" defer></script>
+    <script src="{{ 'javascripts/discussions.js' | url }}?v=discussion-reader" defer></script>
   {% endif %}
   {% if page %}
     <div class="wiki-visit-counter" aria-label="访问统计">
