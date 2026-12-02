@@ -5,6 +5,11 @@
   if (!dialog || !create) return;
   const endpoint = new URL("/discussions", dialog.dataset.api);
   const documents = new URL("/documents", endpoint);
+  const directory = new URL(dialog.dataset.directory, document.baseURI);
+  const directoryLink = Array.from(document.querySelectorAll(".md-sidebar--primary a.md-nav__link"))
+    .find(link => new URL(link.href).pathname === directory.pathname);
+  const navigation = directoryLink?.closest("ul.md-nav__list");
+  const selectedId = list ? new URLSearchParams(location.search).get("document") : null;
   const form = dialog.querySelector("form");
   const editor = document.getElementById("wiki-discussion-editor");
   const heading = form.querySelector("h2");
@@ -160,12 +165,41 @@
     if (!canClose()) event.preventDefault();
   });
 
-  async function loadDirectory() {
+  function updateNavigation(entries) {
+    if (!navigation) return;
+    navigation.querySelectorAll(":scope > [data-discussion-entry]").forEach(item => item.remove());
+    for (const entry of entries) {
+      const item = document.createElement("li");
+      item.className = "md-nav__item";
+      item.dataset.discussionEntry = entry.id;
+      const link = document.createElement("a");
+      link.className = "md-nav__link";
+      const url = new URL(directory);
+      url.searchParams.set("document", entry.id);
+      link.href = url.href;
+      if (entry.id === selectedId) {
+        link.classList.add("md-nav__link--active");
+        link.setAttribute("aria-current", "page");
+      }
+      const label = document.createElement("span");
+      label.className = "md-ellipsis";
+      label.textContent = entry.title;
+      link.append(label);
+      item.append(link);
+      navigation.append(item);
+    }
+  }
+
+  async function loadDirectory(openSelected = false) {
     try {
-      const [legacy, managed] = await Promise.all([request(endpoint), request(documents)]);
+      const [legacy, managed] = await Promise.all([list ? request(endpoint) : Promise.resolve([]), request(documents)]);
+      const entries = [...managed, ...legacy
+        .filter(entry => safePad(entry.view_url, "view") && safePad(entry.edit_url, "edit"))
+        .map(entry => ({ ...entry, legacy: true }))];
+      updateNavigation(managed);
+      if (!list) return;
       const items = document.createElement("ul");
-      for (const entry of [...managed, ...legacy.map(entry => ({ ...entry, legacy: true }))]) {
-        if (entry.legacy && (!safePad(entry.view_url, "view") || !safePad(entry.edit_url, "edit"))) continue;
+      for (const entry of entries) {
         const row = document.createElement("li");
         row.textContent = entry.title;
         for (const [label, mode, url] of [["阅读", "view", entry.view_url], ["编辑", "edit", entry.edit_url]]) {
@@ -193,8 +227,17 @@
         items.append(row);
       }
       list.replaceChildren(items.childElementCount ? items : "还没有发布的共编讨论。");
+      if (openSelected && selectedId && !dialog.open) {
+        const selected = managed.find(entry => entry.id === selectedId);
+        if (selected) openEditor(selected, "view");
+        else {
+          const notice = document.createElement("p");
+          notice.textContent = "找不到这篇讨论。";
+          list.prepend(notice);
+        }
+      }
     } catch {
-      list.textContent = "共编目录暂时不可用，请稍后刷新。";
+      if (list) list.textContent = "共编目录暂时不可用，请稍后刷新。";
     }
   }
 
@@ -214,7 +257,7 @@
       } else {
         dialog.close();
       }
-      if (list) await loadDirectory();
+      await loadDirectory();
     } catch (error) {
       status.textContent = error.message || "保存失败，请稍后重试。";
     } finally {
@@ -222,5 +265,5 @@
     }
   });
 
-  if (list) loadDirectory();
+  if (list || navigation) loadDirectory(true);
 })();

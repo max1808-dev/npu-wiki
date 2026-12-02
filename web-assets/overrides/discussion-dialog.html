@@ -1,5 +1,6 @@
 <dialog id="wiki-discussion-dialog" aria-labelledby="wiki-discussion-heading"
-  data-api="{{ config.extra.discussion_api_url | e }}">
+  data-api="{{ config.extra.discussion_api_url | e }}"
+  data-directory="{{ '设计讨论/共编目录/' | urlencode | url }}">
   <div id="wiki-discussion-editor" hidden></div>
   <form>
     <h2 id="wiki-discussion-heading">新建设计讨论</h2>
