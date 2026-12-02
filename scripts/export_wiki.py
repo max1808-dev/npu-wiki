@@ -19,7 +19,16 @@ CODE = re.compile(
     re.MULTILINE | re.DOTALL,
 )
 HOME = Path("总览.md")
-DISCUSSION_BACKUPS = ROOT / "设计讨论" / "_wiki-sync"
+DISCUSSION_DIR = ROOT / "设计讨论"
+DISCUSSION_BACKUPS = DISCUSSION_DIR / "_wiki-sync"
+DISCUSSION_MARKER = re.compile(rb"<!-- npu-wiki-discussion:[0-9a-f-]{36} -->\r?\n")
+
+
+def is_synced_discussion(path):
+    if path.parent != DISCUSSION_DIR or path.suffix.lower() != ".md":
+        return False
+    with path.open("rb") as source:
+        return DISCUSSION_MARKER.fullmatch(source.readline(100)) is not None
 
 
 def wiki_files():
@@ -36,7 +45,7 @@ def wiki_files():
             path = parent / name
             if name.startswith(".") or path == ROOT / "README.md" or path.is_symlink():
                 continue
-            if path.suffix.lower() in ATTACHMENTS | {".md"}:
+            if path.suffix.lower() in ATTACHMENTS | {".md"} and not is_synced_discussion(path):
                 yield path.relative_to(ROOT)
 
 
@@ -70,8 +79,8 @@ def on_config(config):
                 cwd=ROOT, capture_output=True, text=True, check=False,
             ).stdout.strip(),
         }
-        for path in sorted((ROOT / "设计讨论").glob("*.md"))
-        if path.name not in {"index.md", "共编目录.md"}
+        for path in sorted(DISCUSSION_DIR.glob("*.md"))
+        if path.name not in {"index.md", "共编目录.md"} and not is_synced_discussion(path)
     ]
     return config
 

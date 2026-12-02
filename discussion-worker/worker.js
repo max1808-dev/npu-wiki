@@ -21,8 +21,17 @@ function base64(text) {
   return btoa(binary);
 }
 
-async function syncGitHub(token, row, removing) {
-  const path = `设计讨论/_wiki-sync/${row.id}.md`;
+function documentGitHubPath(title) {
+  const filename = /\.md$/i.test(title) ? title : `${title}.md`;
+  if (!title || /[<>:"/\\|?*\u0000-\u001f]/.test(title) || /^[.]|[. ]$/.test(title) ||
+      /^(?:index|共编目录)\.md$/i.test(filename) ||
+      /^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i.test(filename)) {
+    throw new Error("标题不能直接用作文件名，请先重命名文档。");
+  }
+  return `设计讨论/${filename}`;
+}
+
+async function syncGitHub(token, row, path, removing) {
   const encodedPath = path.split("/").map(encodeURIComponent).join("/");
   const endpoint = `https://api.github.com/repos/${repository}/contents/${encodedPath}`;
   const headers = {
@@ -41,7 +50,8 @@ async function syncGitHub(token, row, removing) {
     existing = file.content?.replace(/\s/g, "");
     if (file.type !== "file" || file.encoding !== "base64" || !existing ||
         !atob(existing.slice(0, Math.ceil(marker.length / 3) * 4)).startsWith(marker)) {
-      throw new Error("GitHub 同路径已有其他文件，操作已停止。");
+      if (removing) return { url: null };
+      throw new Error("GitHub 已有同名文件，请先重命名这篇讨论。");
     }
     sha = file.sha;
   } else if (response.status !== 404) {
@@ -84,17 +94,31 @@ async function manageGitHub(env, id, key, removing, reply) {
       : reply({ error: "没有管理权限或文档已删除" }, 403);
   }
   try {
-    const row = await db.prepare("SELECT id, title, content, github_sync_started FROM discussion_documents WHERE id = ? AND github_lock = ?")
+    const row = await db.prepare("SELECT id, title, content, github_sync_started, github_path, github_pending_path FROM discussion_documents WHERE id = ? AND github_lock = ?")
       .bind(id, lock).first();
     if (!removing || row.github_sync_started) {
-      if (!env.DISCUSSION_GITHUB_TOKEN) return reply({ error: "Worker 尚未配置 GitHub 同步授权。" }, 503);
-      if (!removing && !row.github_sync_started) {
-        // Record intent before the network request so even an interrupted sync can be cleaned up.
-        await db.prepare("UPDATE discussion_documents SET github_sync_started = 1 WHERE id = ? AND github_lock = ?")
-          .bind(id, lock).run();
+      const token = env.DISCUSSION_GITHUB_TOKEN;
+      if (!token) return reply({ error: "Worker 尚未配置 GitHub 同步授权。" }, 503);
+      const legacy = `设计讨论/_wiki-sync/${id}.md`;
+      const priorPaths = new Set([row.github_path, row.github_pending_path, legacy].filter(Boolean));
+      if (removing) {
+        for (const path of priorPaths) await syncGitHub(token, row, path, true);
+      } else {
+        const path = documentGitHubPath(row.title);
+        if (row.github_pending_path && row.github_pending_path !== path && row.github_pending_path !== row.github_path) {
+          await syncGitHub(token, row, row.github_pending_path, true);
+        }
+        // Record the target before writing so retries and deletion can clean up an interrupted move.
+        await db.prepare("UPDATE discussion_documents SET github_sync_started = 1, github_pending_path = ? WHERE id = ? AND github_lock = ?")
+          .bind(path, id, lock).run();
+        const result = await syncGitHub(token, row, path, false);
+        for (const previous of priorPaths) {
+          if (previous !== path && previous !== row.github_pending_path) await syncGitHub(token, row, previous, true);
+        }
+        await db.prepare("UPDATE discussion_documents SET github_path = ?, github_pending_path = NULL WHERE id = ? AND github_lock = ?")
+          .bind(path, id, lock).run();
+        return reply(result);
       }
-      const result = await syncGitHub(env.DISCUSSION_GITHUB_TOKEN, row, removing);
-      if (!removing) return reply(result);
     }
     await db.prepare("DELETE FROM discussion_documents WHERE id = ? AND github_lock = ?").bind(id, lock).run();
     return reply({ deleted: true });
