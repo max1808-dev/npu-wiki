@@ -5,6 +5,8 @@
   if (!dialog || !create) return;
   const endpoint = new URL("/discussions", dialog.dataset.api);
   const form = dialog.querySelector("form");
+  const editor = dialog.querySelector("[data-discussion-editor]");
+  const frame = editor.querySelector("iframe");
   const fields = form.querySelector("[data-new-fields]");
   const heading = form.querySelector("h2");
   const status = form.querySelector("[role=status]");
@@ -36,17 +38,20 @@
     form.reset();
     status.textContent = "";
     fields.hidden = Boolean(entry);
+    editor.hidden = Boolean(entry);
+    dialog.toggleAttribute("data-creating", !entry);
     view.required = edit.required = !entry;
     title.value = entry?.title ?? "";
     heading.textContent = entry ? "重命名讨论" : "新建设计讨论";
     submit.textContent = entry ? "保存名称" : "发布到设计讨论";
     dialog.showModal();
+    if (!entry) frame.src = frame.dataset.src;
   }
 
   create.addEventListener("click", () => {
-    window.open("https://cryptpad.fr/pad/", "_blank", "noopener,noreferrer");
     open(null, crypto.randomUUID());
   });
+  dialog.addEventListener("close", () => frame.removeAttribute("src"));
   close.addEventListener("click", () => dialog.close());
   dialog.addEventListener("cancel", event => {
     if (submit.disabled) event.preventDefault();

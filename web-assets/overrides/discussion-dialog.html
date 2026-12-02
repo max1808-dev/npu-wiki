@@ -1,11 +1,15 @@
 <dialog id="wiki-discussion-dialog" aria-labelledby="wiki-discussion-heading"
   data-api="{{ config.extra.discussion_api_url | e }}"
   data-directory="{{ '设计讨论/共编目录/' | urlencode | url }}">
+  <div data-discussion-editor hidden>
+    <iframe title="空白共编文档" data-src="https://cryptpad.fr/pad/"
+      allow="clipboard-write https://cryptpad.fr https://sandbox.cryptpad.info"></iframe>
+  </div>
   <form>
     <h2 id="wiki-discussion-heading">新建设计讨论</h2>
     <label>标题 <input name="title" required maxlength="100" autofocus></label>
     <div data-new-fields>
-      <p>在 CryptPad 的「分享」中复制查看和编辑链接。发布后，任何访客都可以共编。</p>
+      <p>从编辑器的「分享」菜单复制查看和编辑链接。发布后，任何访客都可以共编。</p>
       <label>查看链接 <input name="view" type="url" required></label>
       <label>编辑链接 <input name="edit" type="url" required></label>
     </div>
@@ -27,6 +31,29 @@
     background: var(--md-default-bg-color);
   }
   #wiki-discussion-dialog::backdrop { background: #0008; }
+  #wiki-discussion-dialog[data-creating] {
+    width: min(64rem, 96vw);
+  }
+  #wiki-discussion-dialog[data-creating][open] {
+    display: grid;
+    gap: 1rem;
+    grid-template-columns: minmax(0, 1fr) minmax(12rem, 16rem);
+  }
+  #wiki-discussion-dialog [data-discussion-editor] iframe {
+    display: block;
+    width: 100%;
+    height: min(70vh, 34rem);
+    border: 1px solid var(--md-default-fg-color--light);
+    border-radius: .2rem;
+  }
+  @media (max-width: 44rem) {
+    #wiki-discussion-dialog[data-creating][open] {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    #wiki-discussion-dialog [data-discussion-editor] iframe {
+      height: 58vh;
+    }
+  }
   #wiki-discussion-dialog label { display: block; margin-block: .6rem; }
   #wiki-discussion-dialog input {
     display: block;
