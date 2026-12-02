@@ -4,26 +4,26 @@
   const create = document.getElementById("wiki-new-discussion");
   if (!dialog || !create) return;
   const endpoint = new URL("/discussions", dialog.dataset.api);
+  const documents = new URL("/documents", endpoint);
   const form = dialog.querySelector("form");
-  const editor = dialog.querySelector("[data-discussion-editor]");
-  const frame = editor.querySelector("iframe");
-  const fields = form.querySelector("[data-new-fields]");
+  const editor = document.getElementById("wiki-discussion-editor");
   const heading = form.querySelector("h2");
   const status = form.querySelector("[role=status]");
   const submit = form.querySelector("[type=submit]");
   const close = form.querySelector("[data-close]");
   const title = form.elements.namedItem("title");
-  const view = form.elements.namedItem("view");
-  const edit = form.elements.namedItem("edit");
   const storageKey = id => `npu-wiki-discussion:${id}`;
   let current;
   let key;
+  let draftId;
+  let activeEditor;
+  let apiScript;
   const safePad = (url, mode) => new RegExp(
     `^https://cryptpad\\.fr/pad/#/2/pad/${mode}/[A-Za-z0-9_-]{15,120}/$`
   ).test(url);
 
-  async function request(method, body) {
-    const response = await fetch(endpoint, {
+  async function request(url, method = "GET", body) {
+    const response = await fetch(url, {
       method,
       ...(body && { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
     });
@@ -37,41 +37,149 @@
     key = renameKey;
     form.reset();
     status.textContent = "";
-    fields.hidden = Boolean(entry);
-    editor.hidden = Boolean(entry);
-    dialog.toggleAttribute("data-creating", !entry);
-    view.required = edit.required = !entry;
+    editor.hidden = true;
+    title.closest("label").hidden = false;
+    title.required = true;
+    submit.hidden = false;
+    close.textContent = "取消";
     title.value = entry?.title ?? "";
     heading.textContent = entry ? "重命名讨论" : "新建设计讨论";
     submit.textContent = entry ? "保存名称" : "发布到设计讨论";
     dialog.showModal();
-    if (!entry) frame.src = frame.dataset.src;
   }
 
   create.addEventListener("click", () => {
+    draftId = crypto.randomUUID();
     open(null, crypto.randomUUID());
   });
-  dialog.addEventListener("close", () => frame.removeAttribute("src"));
-  close.addEventListener("click", () => dialog.close());
+
+  function loadIntegration() {
+    apiScript ??= new Promise((resolve, reject) => {
+      const script = document.createElement("script");
+      script.src = "https://cryptpad.fr/cryptpad-api.js";
+      script.onload = () => window.CryptPadAPI ? resolve(window.CryptPadAPI) : reject();
+      script.onerror = reject;
+      document.head.append(script);
+    }).catch(() => {
+      apiScript = undefined;
+      throw new Error("共编编辑器暂时无法加载，请重试。");
+    });
+    return apiScript;
+  }
+
+  async function openEditor(entry, mode) {
+    const revision = { unsaved: false };
+    activeEditor = revision;
+    const path = `${documents}/${entry.id}`;
+    const editing = mode === "edit";
+    dialog.setAttribute("data-editing", "");
+    editor.hidden = false;
+    heading.textContent = entry.title;
+    title.closest("label").hidden = true;
+    title.required = false;
+    submit.hidden = true;
+    close.textContent = "关闭";
+    status.textContent = "正在打开文档…";
+    if (!dialog.open) dialog.showModal();
+    let timeout;
+    try {
+      const [start, saved, content] = await Promise.all([
+        loadIntegration(),
+        request(path),
+        fetch(`${path}/content`).then(response => {
+          if (!response.ok) throw new Error("无法加载正文");
+          return response.blob();
+        }),
+      ]);
+      if (activeEditor !== revision) return;
+      let session = saved.edit_key;
+      const file = new File([content], "document.html", { type: "text/html" });
+      const url = URL.createObjectURL(file);
+      revision.url = url;
+      const events = editing ? {
+        async onNewKey(data, callback) {
+          try {
+            const keys = await request(`${path}/session`, "POST", {
+              old: data.old, edit: data.new, view: data.view,
+            });
+            session = keys.edit_key;
+            callback(session);
+          } catch {
+            if (activeEditor === revision) status.textContent = "无法建立协作会话，请重新打开文档。";
+          }
+        },
+        async onSave(blob, callback) {
+          try {
+            const response = await fetch(`${path}/content`, {
+              method: "PUT", body: blob, headers: { "X-Discussion-Session": session },
+            });
+            if (!response.ok) throw new Error((await response.json()).error);
+            callback();
+            if (activeEditor === revision) status.textContent = "已保存";
+          } catch (error) {
+            if (activeEditor === revision) status.textContent = error.message || "保存失败";
+          }
+        },
+        onHasUnsavedChanges(unsaved) {
+          revision.unsaved = unsaved;
+          if (activeEditor === revision && unsaved) status.textContent = "等待自动保存…";
+        },
+      } : {};
+      const instance = start(editor.id, {
+        document: { url, blob: file, fileType: ".html", title: entry.title,
+          key: (editing ? saved.edit_key : saved.view_key) || undefined },
+        documentType: "pad", mode, events, autosave: 5,
+      });
+      revision.instance = instance;
+      await Promise.race([instance, new Promise((_, reject) => {
+        timeout = setTimeout(() => reject(new Error("编辑器加载超时，请重新打开文档。")), 20000);
+      })]);
+      if (activeEditor === revision) status.textContent = "";
+    } catch (error) {
+      if (activeEditor === revision) status.textContent = error?.message || "无法打开共编文档，请重试。";
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+
+  dialog.addEventListener("close", () => {
+    if (activeEditor?.url) URL.revokeObjectURL(activeEditor.url);
+    activeEditor = undefined;
+    editor.replaceChildren();
+    dialog.removeAttribute("data-editing");
+  });
+  function canClose() {
+    if (submit.disabled) return false;
+    if (!activeEditor?.unsaved) return true;
+    activeEditor.instance?.save?.();
+    status.textContent = "正在保存，请保存完成后再关闭。";
+    return false;
+  }
+  close.addEventListener("click", () => { if (canClose()) dialog.close(); });
   dialog.addEventListener("cancel", event => {
-    if (submit.disabled) event.preventDefault();
+    if (!canClose()) event.preventDefault();
   });
 
   async function loadDirectory() {
     try {
-      const entries = await request("GET");
+      const [legacy, managed] = await Promise.all([request(endpoint), request(documents)]);
       const items = document.createElement("ul");
-      for (const entry of entries) {
-        if (!safePad(entry.view_url, "view") || !safePad(entry.edit_url, "edit")) continue;
+      for (const entry of [...managed, ...legacy.map(entry => ({ ...entry, legacy: true }))]) {
+        if (entry.legacy && (!safePad(entry.view_url, "view") || !safePad(entry.edit_url, "edit"))) continue;
         const row = document.createElement("li");
         row.textContent = entry.title;
-        for (const [label, url] of [["阅读", entry.view_url], ["编辑", entry.edit_url]]) {
-          const link = document.createElement("a");
-          link.textContent = label;
-          link.href = url;
-          link.target = "_blank";
-          link.rel = "noopener noreferrer";
-          row.append(link);
+        for (const [label, mode, url] of [["阅读", "view", entry.view_url], ["编辑", "edit", entry.edit_url]]) {
+          const control = document.createElement(entry.legacy ? "a" : "button");
+          control.textContent = label;
+          if (entry.legacy) {
+            control.href = url;
+            control.target = "_blank";
+            control.rel = "noopener noreferrer";
+          } else {
+            control.type = "button";
+            control.addEventListener("click", () => openEditor(entry, mode));
+          }
+          row.append(control);
         }
         let renameKey;
         try { renameKey = localStorage.getItem(storageKey(entry.id)); } catch { /* storage unavailable */ }
@@ -95,16 +203,18 @@
     submit.disabled = close.disabled = true;
     status.textContent = "";
     try {
-      const data = await request(current ? "PATCH" : "POST", {
-        title: title.value, key,
-        ...(current ? { id: current.id } : { view: view.value, edit: edit.value }),
+      if (!current) await loadIntegration();
+      const url = current ? (current.legacy ? endpoint : `${documents}/${current.id}`) : documents;
+      const data = await request(url, current ? "PATCH" : "POST", {
+        title: title.value, key, id: current?.id ?? draftId,
       });
       if (!current) {
         try { localStorage.setItem(storageKey(data.id), key); } catch { /* storage unavailable */ }
+        openEditor(data, "edit");
+      } else {
+        dialog.close();
       }
-      dialog.close();
       if (list) await loadDirectory();
-      else location.assign(dialog.dataset.directory);
     } catch (error) {
       status.textContent = error.message || "保存失败，请稍后重试。";
     } finally {
