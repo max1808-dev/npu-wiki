@@ -71,9 +71,14 @@
     const openEditor = document.createElement("button");
     openEditor.type = "button";
     openEditor.className = "md-header__button wiki-edit-button";
-    openEditor.textContent = "编辑";
+    openEditor.title = "编辑";
+    openEditor.setAttribute("aria-label", "编辑");
     openEditor.setAttribute("aria-haspopup", "dialog");
     openEditor.setAttribute("aria-controls", editor.id);
+    const editIcon = document.createElement("span");
+    editIcon.className = "wiki-edit-icon";
+    editIcon.setAttribute("aria-hidden", "true");
+    openEditor.append(editIcon);
     headerTitle.after(openEditor);
 
     const frame = editor.querySelector("iframe");
