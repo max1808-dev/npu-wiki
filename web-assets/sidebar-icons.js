@@ -78,10 +78,11 @@
 
     const frame = editor.querySelector("iframe");
     const closeEditor = editor.querySelector("button");
+    const workspace = editor.querySelector(".wiki-editor__workspace");
     openEditor.addEventListener("click", () => {
       if (!frame.hasAttribute("src")) frame.src = frame.dataset.src;
       editor.showModal();
-      editor.requestFullscreen?.().catch(() => {
+      workspace.requestFullscreen?.().catch(() => {
         // The dialog and its close button still work without fullscreen.
       });
     });
@@ -90,7 +91,7 @@
       if (editor.open && document.fullscreenElement === null) editor.close();
     });
     editor.addEventListener("close", () => {
-      if (document.fullscreenElement === editor) document.exitFullscreen().catch(() => {});
+      if (document.fullscreenElement === workspace) document.exitFullscreen().catch(() => {});
       openEditor.focus();
     });
   }
