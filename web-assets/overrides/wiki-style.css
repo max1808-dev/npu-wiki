@@ -1,4 +1,5 @@
-.wiki-style-menu {
+.wiki-style-menu,
+.wiki-new-discussion {
   flex: 0 0 auto;
   margin-inline: .2rem;
   padding: .22rem .35rem;
@@ -16,7 +17,12 @@
   background: var(--md-default-bg-color);
 }
 
-.wiki-style-menu:focus-visible {
+.wiki-new-discussion {
+  white-space: nowrap;
+}
+
+.wiki-style-menu:focus-visible,
+.wiki-new-discussion:focus-visible {
   outline: 2px solid currentColor;
   outline-offset: 2px;
 }
