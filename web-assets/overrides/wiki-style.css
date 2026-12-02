@@ -27,36 +27,36 @@
   background-color: rgba(255, 255, 255, .15);
 }
 
-.wiki-toolbar-icon:focus-visible,
-.wiki-appearance-actions:has(select:focus-visible) {
+.wiki-toolbar-icon:focus-visible {
   outline: 2px solid currentColor;
   outline-offset: 1px;
 }
 
 .wiki-appearance-actions {
-  margin-inline-start: .3rem;
-}
-
-.wiki-appearance-actions[hidden] {
-  display: none;
-}
-
-.wiki-appearance-actions::before {
-  position: absolute;
-  inset-inline-start: -.17rem;
-  height: 1rem;
-  border-inline-start: 1px solid currentColor;
-  opacity: .3;
-  content: "";
+  flex: 0 0 auto;
+  margin-inline-start: .6rem;
 }
 
 .wiki-style-menu {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  opacity: 0;
+  margin-inline: .2rem;
+  padding: .22rem .35rem;
+  border: 1px solid currentColor;
+  border-radius: .2rem;
+  color: inherit;
+  background: transparent;
+  font: inherit;
+  font-size: .65rem;
   cursor: pointer;
+}
+
+.wiki-style-menu option {
+  color: var(--md-default-fg-color);
+  background: var(--md-default-bg-color);
+}
+
+.wiki-style-menu:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
 }
 
 [data-md-color-primary="honker"][data-md-color-scheme="slate"] {
