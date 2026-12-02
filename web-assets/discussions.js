@@ -6,9 +6,16 @@
   const endpoint = new URL("/discussions", dialog.dataset.api);
   const documents = new URL("/documents", endpoint);
   const directory = new URL(dialog.dataset.directory, document.baseURI);
+  if (document.getElementById("wiki-discussion-old-index")) {
+    directory.search = location.search;
+    directory.hash = location.hash;
+    location.replace(directory);
+    return;
+  }
   const directoryLink = Array.from(document.querySelectorAll(".md-sidebar--primary a.md-nav__link"))
     .find(link => new URL(link.href).pathname === directory.pathname);
-  const navigation = directoryLink?.closest("ul.md-nav__list");
+  const navigation = directoryLink?.closest(".md-nav__item--nested")
+    ?.querySelector(":scope > nav > ul.md-nav__list") ?? directoryLink?.closest("ul.md-nav__list");
   const params = new URLSearchParams(location.search);
   const selectedId = list ? params.get("document") : null;
   const documentPage = document.getElementById("wiki-discussion-document");
@@ -80,9 +87,16 @@
     document.title = `${entry.title} - NPU Wiki`;
     list.hidden = true;
     documentPage.hidden = false;
-    const modeLink = documentPage.querySelector("[data-discussion-mode]");
-    modeLink.href = documentURL(entry.id, editing ? "view" : "edit");
-    modeLink.textContent = editing ? "返回阅读" : "编辑";
+    const editLink = document.createElement("a");
+    editLink.className = "wiki-toolbar-icon";
+    editLink.href = documentURL(entry.id, editing ? "view" : "edit");
+    editLink.title = editing ? "返回阅读" : "编辑";
+    editLink.setAttribute("aria-label", editLink.title);
+    const icon = document.createElement("span");
+    icon.className = "wiki-edit-icon";
+    icon.setAttribute("aria-hidden", "true");
+    editLink.append(icon);
+    document.querySelector(".wiki-document-actions").append(editLink);
     const status = documentPage.querySelector("[role=status]");
     status.textContent = "正在打开文档…";
     const loadContent = async () => {
@@ -210,11 +224,39 @@
         .map(entry => ({ ...entry, legacy: true }))];
       updateNavigation(managed);
       if (!list) return;
-      const items = document.createElement("ul");
-      for (const entry of entries) {
-        const row = document.createElement("li");
-        row.textContent = entry.title;
-        for (const [label, mode, url] of [["阅读", "view", entry.view_url], ["编辑", "edit", entry.edit_url]]) {
+      const files = JSON.parse(document.getElementById("wiki-discussion-files")?.textContent ?? "[]");
+      const table = document.createElement("table");
+      const header = table.createTHead().insertRow();
+      for (const label of ["文件", "最后修改时间（北京时间）", "操作"]) {
+        const cell = document.createElement("th");
+        cell.scope = "col";
+        cell.textContent = label;
+        header.append(cell);
+      }
+      const body = table.createTBody();
+      const formatTime = new Intl.DateTimeFormat("zh-CN", {
+        timeZone: "Asia/Shanghai", dateStyle: "medium", timeStyle: "short",
+      });
+      const notice = document.createElement("p");
+      notice.setAttribute("role", "status");
+      for (const entry of [...files, ...entries]) {
+        const row = body.insertRow();
+        const name = document.createElement("a");
+        name.textContent = entry.title;
+        name.href = entry.url || (entry.legacy ? entry.view_url : documentURL(entry.id));
+        row.insertCell().append(name);
+        const rawTime = entry.updated_at ?? "";
+        const time = new Date(rawTime.includes(" ") ? rawTime.replace(" ", "T") + "Z" : rawTime);
+        row.insertCell().textContent = Number.isNaN(time.getTime()) ? "无记录" : formatTime.format(time);
+        const actions = row.insertCell();
+        if (entry.url) {
+          const source = document.createElement("a");
+          source.href = entry.source_url;
+          source.textContent = "在仓库管理";
+          actions.append(source);
+          continue;
+        }
+        for (const [label, mode, url] of [["编辑", "edit", entry.edit_url]]) {
           const control = document.createElement("a");
           control.textContent = label;
           if (entry.legacy) {
@@ -224,7 +266,7 @@
           } else {
             control.href = documentURL(entry.id, mode);
           }
-          row.append(control);
+          actions.append(control);
         }
         let renameKey;
         try { renameKey = localStorage.getItem(storageKey(entry.id)); } catch { /* storage unavailable */ }
@@ -233,11 +275,29 @@
           rename.type = "button";
           rename.textContent = "重命名";
           rename.addEventListener("click", () => open(entry, renameKey));
-          row.append(rename);
+          const remove = document.createElement("button");
+          remove.type = "button";
+          remove.textContent = "删除";
+          remove.addEventListener("click", async () => {
+            const message = entry.legacy ? "将从 Wiki 目录移除，CryptPad 原文仍可通过原链接打开。"
+              : "文档和已保存的正文将从 Wiki 删除。";
+            if (!window.confirm(`删除「${entry.title}」？${message}`)) return;
+            remove.disabled = true;
+            try {
+              await request(entry.legacy ? endpoint : `${documents}/${entry.id}`, "DELETE", {
+                id: entry.id, key: renameKey,
+              });
+              await loadDirectory();
+            } catch (error) {
+              notice.textContent = error.message || "删除失败，请稍后重试。";
+            } finally {
+              remove.disabled = false;
+            }
+          });
+          actions.append(rename, remove);
         }
-        items.append(row);
       }
-      list.replaceChildren(items.childElementCount ? items : "还没有发布的共编讨论。");
+      list.replaceChildren(table, notice);
       if (openSelected && selectedId) {
         const selected = managed.find(entry => entry.id === selectedId);
         if (selected) openEditor(selected, params.get("mode") === "edit" ? "edit" : "view");

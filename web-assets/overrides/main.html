@@ -38,8 +38,11 @@
 {% block scripts %}
   {{ super() }}
   {% if config.extra.discussion_api_url %}
+    {% if page and page.file.src_uri == "设计讨论/index.md" %}
+      <script type="application/json" id="wiki-discussion-files">{{ config.extra.discussion_files | tojson }}</script>
+    {% endif %}
     {% include "discussion-dialog.html" %}
-    <script src="{{ 'javascripts/discussions.js' | url }}?v=discussion-reader" defer></script>
+    <script src="{{ 'javascripts/discussions.js' | url }}?v=discussion-management" defer></script>
   {% endif %}
   {% if page %}
     <div class="wiki-visit-counter" aria-label="访问统计">

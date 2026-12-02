@@ -4,6 +4,7 @@ from pathlib import Path
 import posixpath
 import re
 import shutil
+import subprocess
 from urllib.parse import quote
 
 from markdown.extensions.toc import slugify_unicode
@@ -48,6 +49,8 @@ def on_config(config):
                     sections.append({path.name: children})
             elif path.suffix.lower() == ".md":
                 relative = path.relative_to(DOCS)
+                if relative == Path("设计讨论/共编目录.md"):
+                    continue
                 if relative == Path("index.md"):
                     pages.insert(0, {HOME.stem: relative.as_posix()})
                 else:
@@ -55,6 +58,19 @@ def on_config(config):
         return pages + sections
 
     config.nav = navigation(DOCS)
+    config.extra["discussion_files"] = [
+        {
+            "title": path.stem,
+            "url": quote(path.stem) + "/",
+            "source_url": config.repo_url.rstrip("/") + "/blob/main/" + quote(path.relative_to(ROOT).as_posix()),
+            "updated_at": subprocess.run(
+                ["git", "log", "-1", "--format=%cI", "--", path.relative_to(ROOT).as_posix()],
+                cwd=ROOT, capture_output=True, text=True, check=False,
+            ).stdout.strip(),
+        }
+        for path in sorted((ROOT / "设计讨论").glob("*.md"))
+        if path.name not in {"index.md", "共编目录.md"}
+    ]
     return config
 
 
