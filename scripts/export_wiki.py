@@ -10,7 +10,7 @@ from markdown.extensions.toc import slugify_unicode
 
 ROOT = Path(__file__).resolve().parents[1]
 DOCS = ROOT / ".wiki-docs"
-PROJECT_DIRS = {"scripts", "site", "web-assets"}
+PROJECT_DIRS = {"scripts", "site", "web-assets", "discussion-worker"}
 ATTACHMENTS = {".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".pdf"}
 WIKI_LINK = re.compile(r"(?<!\\)(!?)\[\[([^\]\n]+)\]\]")
 CODE = re.compile(
@@ -69,9 +69,13 @@ def export():
     if DOCS.exists():
         shutil.rmtree(DOCS)
     DOCS.mkdir()
-    for asset, folder in (("sidebar-icons.css", "stylesheets"), ("sidebar-icons.js", "javascripts")):
+    for asset, folder in (
+        ("sidebar-icons.css", "stylesheets"),
+        ("sidebar-icons.js", "javascripts"),
+        ("discussions.js", "javascripts"),
+    ):
         asset_dir = DOCS / folder
-        asset_dir.mkdir()
+        asset_dir.mkdir(exist_ok=True)
         shutil.copyfile(ROOT / "web-assets" / asset, asset_dir / asset)
     for source in files:
         destination = Path("index.md") if source == HOME else source

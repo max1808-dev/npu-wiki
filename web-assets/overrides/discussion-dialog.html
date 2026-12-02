@@ -1,0 +1,45 @@
+<dialog id="wiki-discussion-dialog" aria-labelledby="wiki-discussion-heading"
+  data-api="{{ config.extra.discussion_api_url | e }}"
+  data-directory="{{ '设计讨论/共编目录/' | urlencode | url }}">
+  <form>
+    <h2 id="wiki-discussion-heading">新建设计讨论</h2>
+    <label>标题 <input name="title" required maxlength="100" autofocus></label>
+    <div data-new-fields>
+      <p>在 CryptPad 的「分享」中复制查看和编辑链接。发布后，任何访客都可以共编。</p>
+      <label>查看链接 <input name="view" type="url" required></label>
+      <label>编辑链接 <input name="edit" type="url" required></label>
+    </div>
+    <p role="status"></p>
+    <button type="button" data-close>取消</button>
+    <button type="submit">发布到设计讨论</button>
+  </form>
+</dialog>
+<style>
+  #wiki-discussion-dialog {
+    width: min(28rem, 92vw);
+    max-height: 90vh;
+    overflow: auto;
+    margin: auto;
+    padding: 1rem;
+    border: 1px solid var(--md-default-fg-color--light);
+    border-radius: .35rem;
+    color: var(--md-default-fg-color);
+    background: var(--md-default-bg-color);
+  }
+  #wiki-discussion-dialog::backdrop { background: #0008; }
+  #wiki-discussion-dialog label { display: block; margin-block: .6rem; }
+  #wiki-discussion-dialog input {
+    display: block;
+    width: 100%;
+    padding: .35rem;
+    border: 1px solid var(--md-default-fg-color--light);
+    border-radius: .2rem;
+  }
+  #wiki-discussion-dialog button, #wiki-discussion-list button {
+    padding: .25rem .45rem;
+    border: 1px solid currentColor;
+    border-radius: .2rem;
+    cursor: pointer;
+  }
+  #wiki-discussion-list a, #wiki-discussion-list button { margin-inline-start: .5rem; }
+</style>

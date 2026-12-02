@@ -6,10 +6,17 @@
   {% endfor %}
 </form>
 <div class="wiki-document-actions" role="group" aria-label="文档操作">
+  {% if config.extra.discussion_api_url %}
+  <button type="button" class="wiki-toolbar-icon" id="wiki-new-discussion"
+    aria-label="新建设计讨论" title="新建设计讨论" aria-haspopup="dialog" aria-controls="wiki-discussion-dialog">
+    {% include ".icons/material/file-plus-outline.svg" %}
+  </button>
+  {% else %}
   <a class="wiki-toolbar-icon" href="{{ config.repo_url | e }}/new/main/{{ '设计讨论' | urlencode }}"
     aria-label="新建设计讨论" title="新建设计讨论">
     {% include ".icons/material/file-plus-outline.svg" %}
   </a>
+  {% endif %}
 </div>
 <div class="wiki-appearance-actions" role="group" aria-label="外观" hidden>
   <select class="wiki-style-menu" aria-label="风格切换" title="风格切换">

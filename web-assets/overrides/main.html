@@ -37,6 +37,10 @@
 
 {% block scripts %}
   {{ super() }}
+  {% if config.extra.discussion_api_url %}
+    {% include "discussion-dialog.html" %}
+    <script src="{{ 'javascripts/discussions.js' | url }}" defer></script>
+  {% endif %}
   {% if page %}
     <div class="wiki-visit-counter" aria-label="访问统计">
       <span>站点浏览 <span id="busuanzi_value_site_pv">—</span> 次</span>

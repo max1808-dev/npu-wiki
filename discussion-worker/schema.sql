@@ -1,0 +1,8 @@
+CREATE TABLE IF NOT EXISTS discussions (
+  id TEXT PRIMARY KEY,
+  title TEXT NOT NULL,
+  view_url TEXT NOT NULL,
+  edit_url TEXT NOT NULL UNIQUE,
+  rename_hash TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);

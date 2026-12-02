@@ -46,6 +46,7 @@ markdown_extensions:
           format: !!python/name:pymdownx.superfences.fence_code_format
 
 extra:
+  discussion_api_url: !ENV [DISCUSSION_API_URL, "https://npu-wiki-discussions.max-mastarfivetech.workers.dev"]
   waline_server_url: !ENV [WALINE_SERVER_URL, ""]
 
 extra_css:
