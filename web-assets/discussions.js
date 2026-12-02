@@ -9,7 +9,9 @@
   const directoryLink = Array.from(document.querySelectorAll(".md-sidebar--primary a.md-nav__link"))
     .find(link => new URL(link.href).pathname === directory.pathname);
   const navigation = directoryLink?.closest("ul.md-nav__list");
-  const selectedId = list ? new URLSearchParams(location.search).get("document") : null;
+  const params = new URLSearchParams(location.search);
+  const selectedId = list ? params.get("document") : null;
+  const documentPage = document.getElementById("wiki-discussion-document");
   const form = dialog.querySelector("form");
   const editor = document.getElementById("wiki-discussion-editor");
   const heading = form.querySelector("h2");
@@ -42,11 +44,6 @@
     key = renameKey;
     form.reset();
     status.textContent = "";
-    editor.hidden = true;
-    title.closest("label").hidden = false;
-    title.required = true;
-    submit.hidden = false;
-    close.textContent = "取消";
     title.value = entry?.title ?? "";
     heading.textContent = entry ? "重命名讨论" : "新建设计讨论";
     submit.textContent = entry ? "保存名称" : "发布到设计讨论";
@@ -73,19 +70,21 @@
   }
 
   async function openEditor(entry, mode) {
+    if (!documentPage || !editor) return;
     const revision = { unsaved: false };
     activeEditor = revision;
     const path = `${documents}/${entry.id}`;
     const editing = mode === "edit";
-    dialog.setAttribute("data-editing", "");
-    editor.hidden = false;
-    heading.textContent = entry.title;
-    title.closest("label").hidden = true;
-    title.required = false;
-    submit.hidden = true;
-    close.textContent = "关闭";
+    const pageTitle = list.closest("article").querySelector("h1");
+    pageTitle.textContent = entry.title;
+    document.title = `${entry.title} - NPU Wiki`;
+    list.hidden = true;
+    documentPage.hidden = false;
+    const modeLink = documentPage.querySelector("[data-discussion-mode]");
+    modeLink.href = documentURL(entry.id, editing ? "view" : "edit");
+    modeLink.textContent = editing ? "返回阅读" : "编辑";
+    const status = documentPage.querySelector("[role=status]");
     status.textContent = "正在打开文档…";
-    if (!dialog.open) dialog.showModal();
     let timeout;
     try {
       const [start, saved, content] = await Promise.all([
@@ -100,7 +99,6 @@
       let session = saved.edit_key;
       const file = new File([content], "document.html", { type: "text/html" });
       const url = URL.createObjectURL(file);
-      revision.url = url;
       const events = editing ? {
         async onNewKey(data, callback) {
           try {
@@ -147,23 +145,23 @@
     }
   }
 
-  dialog.addEventListener("close", () => {
-    if (activeEditor?.url) URL.revokeObjectURL(activeEditor.url);
-    activeEditor = undefined;
-    editor.replaceChildren();
-    dialog.removeAttribute("data-editing");
-  });
-  function canClose() {
-    if (submit.disabled) return false;
-    if (!activeEditor?.unsaved) return true;
-    activeEditor.instance?.save?.();
-    status.textContent = "正在保存，请保存完成后再关闭。";
-    return false;
-  }
-  close.addEventListener("click", () => { if (canClose()) dialog.close(); });
+  close.addEventListener("click", () => dialog.close());
   dialog.addEventListener("cancel", event => {
-    if (!canClose()) event.preventDefault();
+    if (submit.disabled) event.preventDefault();
   });
+  window.addEventListener("beforeunload", event => {
+    if (!activeEditor?.unsaved) return;
+    activeEditor.instance?.save?.();
+    event.preventDefault();
+    event.returnValue = "";
+  });
+
+  function documentURL(id, mode = "view") {
+    const url = new URL(directory);
+    url.searchParams.set("document", id);
+    if (mode === "edit") url.searchParams.set("mode", mode);
+    return url.href;
+  }
 
   function updateNavigation(entries) {
     if (!navigation) return;
@@ -174,9 +172,7 @@
       item.dataset.discussionEntry = entry.id;
       const link = document.createElement("a");
       link.className = "md-nav__link";
-      const url = new URL(directory);
-      url.searchParams.set("document", entry.id);
-      link.href = url.href;
+      link.href = documentURL(entry.id);
       if (entry.id === selectedId) {
         link.classList.add("md-nav__link--active");
         link.setAttribute("aria-current", "page");
@@ -203,15 +199,14 @@
         const row = document.createElement("li");
         row.textContent = entry.title;
         for (const [label, mode, url] of [["阅读", "view", entry.view_url], ["编辑", "edit", entry.edit_url]]) {
-          const control = document.createElement(entry.legacy ? "a" : "button");
+          const control = document.createElement("a");
           control.textContent = label;
           if (entry.legacy) {
             control.href = url;
             control.target = "_blank";
             control.rel = "noopener noreferrer";
           } else {
-            control.type = "button";
-            control.addEventListener("click", () => openEditor(entry, mode));
+            control.href = documentURL(entry.id, mode);
           }
           row.append(control);
         }
@@ -227,9 +222,9 @@
         items.append(row);
       }
       list.replaceChildren(items.childElementCount ? items : "还没有发布的共编讨论。");
-      if (openSelected && selectedId && !dialog.open) {
+      if (openSelected && selectedId) {
         const selected = managed.find(entry => entry.id === selectedId);
-        if (selected) openEditor(selected, "view");
+        if (selected) openEditor(selected, params.get("mode") === "edit" ? "edit" : "view");
         else {
           const notice = document.createElement("p");
           notice.textContent = "找不到这篇讨论。";
@@ -253,7 +248,8 @@
       });
       if (!current) {
         try { localStorage.setItem(storageKey(data.id), key); } catch { /* storage unavailable */ }
-        openEditor(data, "edit");
+        location.assign(documentURL(data.id, "edit"));
+        return;
       } else {
         dialog.close();
       }

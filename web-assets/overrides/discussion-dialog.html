@@ -1,7 +1,6 @@
 <dialog id="wiki-discussion-dialog" aria-labelledby="wiki-discussion-heading"
   data-api="{{ config.extra.discussion_api_url | e }}"
   data-directory="{{ '设计讨论/共编目录/' | urlencode | url }}">
-  <div id="wiki-discussion-editor" hidden></div>
   <form>
     <h2 id="wiki-discussion-heading">新建设计讨论</h2>
     <label>标题 <input name="title" required maxlength="100" autofocus></label>
@@ -23,20 +22,7 @@
     background: var(--md-default-bg-color);
   }
   #wiki-discussion-dialog::backdrop { background: #0008; }
-  #wiki-discussion-dialog[data-editing] {
-    width: min(64rem, 96vw);
-  }
-  #wiki-discussion-editor:not([hidden]) {
-    margin-bottom: .75rem;
-  }
-  #wiki-discussion-editor iframe {
-    display: block;
-    width: 100%;
-    height: min(70vh, 34rem);
-    border: 1px solid var(--md-default-fg-color--light);
-    border-radius: .2rem;
-  }
-  #wiki-discussion-dialog label[hidden] { display: none; }
+  #wiki-discussion-editor iframe { height: 75vh; }
   #wiki-discussion-dialog label { display: block; margin-block: .6rem; }
   #wiki-discussion-dialog input {
     display: block;
