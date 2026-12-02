@@ -12,13 +12,13 @@ theme:
   language: zh
   palette:
     - media: all
-      scheme: default
-      primary: indigo
-      accent: indigo
-    - media: "(prefers-color-scheme: dark)"
       scheme: slate
       primary: honker
       accent: red
+    - media: screen
+      scheme: default
+      primary: indigo
+      accent: indigo
   features:
     - navigation.indexes
     - navigation.top

@@ -6,16 +6,22 @@
   {% endfor %}
 </form>
 <select class="wiki-style-menu" aria-label="风格切换" title="风格切换" hidden>
-  <option value="0">默认风格</option>
-  <option value="1">红客联盟</option>
+  <option value="0">红客联盟</option>
+  <option value="1">浅色</option>
 </select>
 <script>
   (() => {
     const menu = document.currentScript.previousElementSibling;
     const palettes = menu.previousElementSibling.elements;
     const savedPalette = __md_get("__palette");
-    if (savedPalette && palettes[savedPalette.index]) {
-      menu.value = String(savedPalette.index);
+    if (savedPalette) {
+      const palette = palettes[savedPalette.index];
+      if (palette && palette.dataset.mdColorPrimary === savedPalette.color?.primary) {
+        menu.value = String(savedPalette.index);
+      } else {
+        // Old palette indices used the opposite order.
+        __md_set("__palette", null);
+      }
     }
     menu.addEventListener("change", () => palettes[Number(menu.value)].click());
     menu.hidden = false;
