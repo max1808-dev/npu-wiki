@@ -27,6 +27,9 @@
       </span>
     </template>
   {% endfor %}
+  <template data-wiki-nav-section="设计讨论">
+    <span class="wiki-nav-section-icon wiki-discussion-icon" aria-hidden="true"></span>
+  </template>
   {% if page and page.file and config.extra.waline_server_url %}
     {% include "page-feedback.html" %}
   {% endif %}
