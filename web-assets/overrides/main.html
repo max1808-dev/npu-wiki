@@ -40,9 +40,14 @@
   {% if config.extra.discussion_api_url %}
     {% if page and page.file.src_uri == "设计讨论/index.md" %}
       <script type="application/json" id="wiki-discussion-files">{{ config.extra.discussion_files | tojson }}</script>
+      <template id="wiki-discussion-sync-button">
+        <button type="button" class="wiki-toolbar-icon" title="同步当前文档到 GitHub" aria-label="同步当前文档到 GitHub">
+          {% include ".icons/material/cloud-upload-outline.svg" %}
+        </button>
+      </template>
     {% endif %}
     {% include "discussion-dialog.html" %}
-    <script src="{{ 'javascripts/discussions.js' | url }}?v=discussion-github-sync" defer></script>
+    <script src="{{ 'javascripts/discussions.js' | url }}?v=discussion-toolbar-sync" defer></script>
   {% endif %}
   {% if page %}
     <div class="wiki-visit-counter" aria-label="访问统计">

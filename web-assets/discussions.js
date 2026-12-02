@@ -36,6 +36,14 @@
     `^https://cryptpad\\.fr/pad/#/2/pad/${mode}/[A-Za-z0-9_-]{15,120}/$`
   ).test(url);
 
+  function ownerKey(id) {
+    try {
+      return localStorage.getItem(storageKey(id));
+    } catch {
+      return null;
+    }
+  }
+
   async function request(url, method = "GET", body) {
     const response = await fetch(url, {
       method,
@@ -61,21 +69,6 @@
     draftId = crypto.randomUUID();
     open(null, crypto.randomUUID());
   });
-
-  if (navigation && directoryLink?.closest(".md-nav__item--nested")) {
-    const item = document.createElement("li");
-    item.className = "md-nav__item";
-    const link = document.createElement("a");
-    link.className = "md-nav__link";
-    link.href = directory.href;
-    if (list && !selectedId) link.setAttribute("aria-current", "page");
-    const label = document.createElement("span");
-    label.className = "md-ellipsis";
-    label.textContent = "index";
-    link.append(label);
-    item.append(link);
-    navigation.prepend(item);
-  }
 
   function loadIntegration() {
     apiScript ??= new Promise((resolve, reject) => {
@@ -144,6 +137,33 @@
       showReading();
     });
     modal.dispatchEvent(new Event("wiki-editor-ready", { bubbles: true }));
+    const syncKey = ownerKey(entry.id);
+    const syncTemplate = document.getElementById("wiki-discussion-sync-button");
+    const actions = document.querySelector(".wiki-document-actions");
+    if (syncKey && syncTemplate && actions) {
+      const sync = syncTemplate.content.firstElementChild.cloneNode(true);
+      const syncStatus = documentPage.querySelector("[role=status]");
+      actions.insertBefore(sync, actions.querySelector('a[href="#page-feedback"]'));
+      sync.addEventListener("click", async () => {
+        if (!entry.github_sync_enabled) {
+          syncStatus.textContent = "GitHub 同步尚未启用。";
+          return;
+        }
+        sync.disabled = true;
+        syncStatus.textContent = "正在同步已保存的正文…";
+        try {
+          const result = await request(`${path}/github`, "POST", { key: syncKey });
+          const link = document.createElement("a");
+          link.href = result.url;
+          link.textContent = "查看 GitHub 备份";
+          syncStatus.replaceChildren(result.unchanged ? "备份已是最新版本。 " : "已同步到 GitHub。 ", link);
+        } catch (error) {
+          syncStatus.textContent = error.message || "同步失败，请稍后重试。";
+        } finally {
+          sync.disabled = false;
+        }
+      });
+    }
     showReading();
     if (mode === "edit") {
       modal.showModal();
@@ -310,8 +330,7 @@
           }
           actions.append(control);
         }
-        let renameKey;
-        try { renameKey = localStorage.getItem(storageKey(entry.id)); } catch { /* storage unavailable */ }
+        const renameKey = ownerKey(entry.id);
         if (renameKey) {
           const rename = document.createElement("button");
           rename.type = "button";
@@ -321,27 +340,6 @@
           const remove = document.createElement("button");
           remove.type = "button";
           remove.textContent = "删除";
-          if (entry.github_sync_enabled) {
-            const sync = document.createElement("button");
-            sync.type = "button";
-            sync.textContent = "同步到 GitHub";
-            sync.addEventListener("click", async () => {
-              sync.disabled = remove.disabled = true;
-              notice.textContent = "正在同步已保存的正文…";
-              try {
-                const result = await request(`${documents}/${entry.id}/github`, "POST", { key: renameKey });
-                const link = document.createElement("a");
-                link.href = result.url;
-                link.textContent = "查看 GitHub 备份";
-                notice.replaceChildren(result.unchanged ? "备份已是最新版本。 " : "已同步到 GitHub。 ", link);
-              } catch (error) {
-                notice.textContent = error.message || "同步失败，请稍后重试。";
-              } finally {
-                sync.disabled = remove.disabled = false;
-              }
-            });
-            actions.append(sync);
-          }
           remove.addEventListener("click", async () => {
             const message = entry.legacy ? "将从 Wiki 目录移除，CryptPad 原文仍可通过原链接打开。"
               : "Wiki 文档及 GitHub 上对应的备份文件将被删除。";
