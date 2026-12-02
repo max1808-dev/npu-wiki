@@ -1,16 +1,16 @@
 # 自研 NPU 指令集与控制接口设计
 
 > **文档状态：** 架构方案设计稿  
-> **版本：** 0.6  
+> **版本：** draft
 > **日期：** 2026-12-02  
 > **设计范围：** 自研嵌入式 NPU；CPU 通过 Nuclei NICE 或 MMIO 控制 NPU；算子以 INT8 Conv2D、INT32 ReLU、Conv2D+ReLU 融合为验证对象。  
 > **参考资料：** Arm Ethos-U65 TRM Issue 06、`logical/` 中对应 NPU RTL、Nuclei NACC v1.0.8、Nuclei NICE Extension。
 
 ## Change History
 
-| 版本  | 日期         | 修改内容                  |
-| --- | ---------- | --------------------- |
-| 0.1 | 2026-12-02 | Create draft version。 |
+| 版本    | 日期         | 修改内容                  |
+| ----- | ---------- | --------------------- |
+| draft | 2026-12-02 | Create draft version。 |
 
 
 ---
