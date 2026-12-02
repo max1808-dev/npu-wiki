@@ -32,6 +32,7 @@
   let draftId;
   let activeEditor;
   let apiScript;
+  let markdownParser;
   const safePad = (url, mode) => new RegExp(
     `^https://cryptpad\\.fr/pad/#/2/pad/${mode}/[A-Za-z0-9_-]{15,120}/$`
   ).test(url);
@@ -84,6 +85,27 @@
     return apiScript;
   }
 
+  async function renderPastedMarkdown(html) {
+    const body = new DOMParser().parseFromString(html, "text/html").body;
+    // A rich-text paste wraps source blocks in paragraphs and line breaks.
+    if (body.querySelector("h1,h2,h3,h4,h5,h6,table,pre,ul,ol,blockquote,img")) return html;
+    const blocks = [...body.childNodes].map(node => {
+      node.querySelectorAll?.("br").forEach(br => br.replaceWith("\n"));
+      return node.textContent.replaceAll("\u00a0", " ");
+    });
+    const source = blocks.filter(block => block.trim()).join("\n\n");
+    const markdownSyntax = /^(?:#{1,6}[ \t]+|> ?| {0,3}`{3,}| {0,3}~{3,}|\|.*\|$|\s*[-*+]\s+|\s*\d+\.\s+)/m;
+    if (!markdownSyntax.test(source)) return html;
+
+    markdownParser ??= import("https://cdn.jsdelivr.net/npm/markdown-it@14.2.0/index.mjs/+esm")
+      .then(({ default: createParser }) => createParser({ html: false }))
+      .catch(error => {
+        markdownParser = undefined;
+        throw error;
+      });
+    return (await markdownParser).render(source);
+  }
+
   function openDocument(entry, mode) {
     if (!documentPage || !editor) return;
     const path = `${documents}/${entry.id}`;
@@ -106,10 +128,12 @@
         frame.className = "wiki-document-frame";
         frame.title = `${entry.title}（阅读）`;
         frame.setAttribute("sandbox", "");
+        const html = await content.text();
+        const rendered = await renderPastedMarkdown(html).catch(() => html);
         frame.srcdoc = `<!doctype html><meta charset="UTF-8">
           <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'">
-          <style>body{max-width:52rem;margin:1.5rem auto;padding:0 1rem;line-height:1.6}img{max-width:100%}pre{white-space:pre-wrap}</style>
-          ${await content.text()}`;
+          <style>body{max-width:52rem;margin:1.5rem auto;padding:0 1rem;line-height:1.6}img{max-width:100%}pre{white-space:pre-wrap}table{border-collapse:collapse}th,td{border:1px solid #bbb;padding:.25rem .5rem}</style>
+          ${rendered}`;
         editor.replaceChildren(frame);
         status.textContent = "";
       } catch {
