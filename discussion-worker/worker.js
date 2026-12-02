@@ -14,7 +14,7 @@ async function documents(request, db, headers, reply, path) {
   if (id && !isId(id)) return reply({ error: "文档不存在" }, 404);
   if (!id && request.method === "GET") {
     const { results } = await db.prepare(
-      "SELECT id, title FROM discussion_documents ORDER BY created_at DESC, id LIMIT 100"
+      "SELECT id, title, COALESCE(updated_at, created_at) AS updated_at FROM discussion_documents ORDER BY updated_at DESC, id"
     ).all();
     return reply(results);
   }
@@ -49,11 +49,11 @@ async function documents(request, db, headers, reply, path) {
       chunks.push(value);
     }
     const content = await new Blob(chunks).arrayBuffer();
-    const result = await db.prepare("UPDATE discussion_documents SET content = ? WHERE id = ? AND edit_key = ?")
+    const result = await db.prepare("UPDATE discussion_documents SET content = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND edit_key = ?")
       .bind(content, id, session).run();
     return result.meta.changes ? reply({ saved: true }) : reply({ error: "协作会话已更新，请重新打开文档" }, 409);
   }
-  if (!["POST", "PATCH"].includes(request.method)) return reply({ error: "请求方法无效" }, 405);
+  if (!["POST", "PATCH", "DELETE"].includes(request.method)) return reply({ error: "请求方法无效" }, 405);
   if (!request.headers.get("Content-Type")?.startsWith("application/json")) {
     return reply({ error: "请求格式无效" }, 415);
   }
@@ -71,6 +71,12 @@ async function documents(request, db, headers, reply, path) {
     const row = await db.prepare("SELECT edit_key, view_key FROM discussion_documents WHERE id = ?").bind(id).first();
     return row ? reply(row) : reply({ error: "文档不存在" }, 404);
   }
+  if (id && !action && request.method === "DELETE") {
+    if (!isId(data?.key)) return reply({ error: "删除凭据无效" }, 400);
+    const result = await db.prepare("DELETE FROM discussion_documents WHERE id = ? AND rename_hash = ?")
+      .bind(id, await hash(data.key)).run();
+    return result.meta.changes ? reply({ deleted: true }) : reply({ error: "没有删除权限或文档已删除" }, 403);
+  }
   const title = typeof data?.title === "string" ? data.title.trim() : "";
   if (!title || title.length > 100 || !isId(data?.key)) return reply({ error: "标题或创建凭据无效" }, 400);
   const renameHash = await hash(data.key);
@@ -82,7 +88,7 @@ async function documents(request, db, headers, reply, path) {
     return row ? reply(row, 201) : reply({ error: "无法创建文档" }, 409);
   }
   if (id && !action && request.method === "PATCH") {
-    const result = await db.prepare("UPDATE discussion_documents SET title = ? WHERE id = ? AND rename_hash = ?")
+    const result = await db.prepare("UPDATE discussion_documents SET title = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND rename_hash = ?")
       .bind(title, id, renameHash).run();
     return result.meta.changes ? reply({ title }) : reply({ error: "没有重命名权限" }, 403);
   }
@@ -93,7 +99,7 @@ export default {
   async fetch(request, env) {
     const headers = {
       "Access-Control-Allow-Origin": wikiOrigin,
-      "Access-Control-Allow-Methods": "GET, POST, PATCH, PUT, OPTIONS",
+      "Access-Control-Allow-Methods": "GET, POST, PATCH, PUT, DELETE, OPTIONS",
       "Access-Control-Allow-Headers": "Content-Type, X-Discussion-Session",
       "Cache-Control": "no-store",
     };
@@ -107,11 +113,11 @@ export default {
       if (isDocument) return await documents(request, env.DB, headers, reply, path);
       if (request.method === "GET") {
         const { results } = await env.DB.prepare(
-          "SELECT id, title, view_url, edit_url FROM discussions ORDER BY created_at DESC, id LIMIT 100"
+          "SELECT id, title, view_url, edit_url, COALESCE(updated_at, created_at) AS updated_at FROM discussions ORDER BY updated_at DESC, id"
         ).all();
         return reply(results);
       }
-      if (!["POST", "PATCH"].includes(request.method)) return reply({ error: "请求方法无效" }, 405);
+      if (!["POST", "PATCH", "DELETE"].includes(request.method)) return reply({ error: "请求方法无效" }, 405);
       if (request.headers.get("Origin") !== wikiOrigin) return reply({ error: "请从 Wiki 操作" }, 403);
       if (!request.headers.get("Content-Type")?.startsWith("application/json")) {
         return reply({ error: "请求格式无效" }, 415);
@@ -120,6 +126,12 @@ export default {
       if (raw.length > 2048) return reply({ error: "请求过长" }, 413);
       let data;
       try { data = JSON.parse(raw); } catch { return reply({ error: "请求格式无效" }, 400); }
+      if (request.method === "DELETE") {
+        if (!isId(data?.id) || !isId(data?.key)) return reply({ error: "删除凭据无效" }, 400);
+        const result = await env.DB.prepare("DELETE FROM discussions WHERE id = ? AND rename_hash = ?")
+          .bind(data.id, await hash(data.key)).run();
+        return result.meta.changes ? reply({ deleted: true }) : reply({ error: "没有删除权限或文档已删除" }, 403);
+      }
       const title = typeof data?.title === "string" ? data.title.trim() : "";
       if (!title || title.length > 100) return reply({ error: "标题须为 1 到 100 个字符" }, 400);
       if (typeof data.key !== "string" || !/^[a-f0-9-]{36}$/.test(data.key)) {
@@ -127,7 +139,7 @@ export default {
       }
       const renameHash = await hash(data.key);
       if (request.method === "PATCH") {
-        const result = await env.DB.prepare("UPDATE discussions SET title = ? WHERE id = ? AND rename_hash = ?")
+        const result = await env.DB.prepare("UPDATE discussions SET title = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND rename_hash = ?")
           .bind(title, typeof data.id === "string" ? data.id : "", renameHash).run();
         return result.meta.changes ? reply({ title }) : reply({ error: "没有重命名权限" }, 403);
       }
