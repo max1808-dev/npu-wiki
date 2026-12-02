@@ -80,6 +80,22 @@
   content: "";
 }
 
+.wiki-nav-section-icon.wiki-discussion-icon {
+  width: .76rem;
+  height: .58rem;
+  border-width: 1px;
+  border-radius: .14rem;
+  vertical-align: -.04rem;
+}
+
+.wiki-nav-section-icon.wiki-discussion-icon::after {
+  inset-block-end: -.13rem;
+  inset-inline-start: .1rem;
+  width: .16rem;
+  height: .13rem;
+  border-inline-start-width: 1px;
+}
+
 #page-feedback {
   scroll-margin-top: 3rem;
 }
