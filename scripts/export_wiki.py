@@ -7,11 +7,12 @@ import shutil
 import subprocess
 from urllib.parse import quote
 
+import yaml
 from markdown.extensions.toc import slugify_unicode
 
 ROOT = Path(__file__).resolve().parents[1]
 DOCS = ROOT / ".wiki-docs"
-PROJECT_DIRS = {"scripts", "site", "web-assets", "discussion-worker"}
+PROJECT_DIRS = {"scripts", "site", "web-assets", "discussion-worker", "_private"}
 ATTACHMENTS = {".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".pdf"}
 WIKI_LINK = re.compile(r"(?<!\\)(!?)\[\[([^\]\n]+)\]\]")
 CODE = re.compile(
@@ -22,6 +23,22 @@ HOME = Path("总览.md")
 DISCUSSION_DIR = ROOT / "设计讨论"
 DISCUSSION_BACKUPS = DISCUSSION_DIR / "_wiki-sync"
 DISCUSSION_MARKER = re.compile(rb"<!-- npu-wiki-discussion:[0-9a-f-]{36} -->\r?\n")
+FRONT_MATTER = re.compile(r"\A---[ \t]*\n(.*?)^(?:---|\.\.\.)[ \t]*(?:\n|$)", re.MULTILINE | re.DOTALL)
+
+
+def is_private(source, content):
+    front_matter = FRONT_MATTER.match(content)
+    if not front_matter:
+        return False
+    try:
+        properties = yaml.safe_load(front_matter[1])
+    except yaml.YAMLError as error:
+        raise ValueError(f"Invalid YAML properties in {source}") from error
+    if not isinstance(properties, dict) or "private" not in properties:
+        return False
+    if not isinstance(properties["private"], bool):
+        raise ValueError(f"The private property in {source} must be true or false")
+    return properties["private"]
 
 
 def is_synced_discussion(path):
@@ -50,6 +67,8 @@ def wiki_files():
 
 
 def on_config(config):
+    export()
+
     def navigation(directory):
         pages = []
         sections = []
@@ -69,6 +88,11 @@ def on_config(config):
         return pages + sections
 
     config.nav = navigation(DOCS)
+    discussion_sources = (
+        DISCUSSION_DIR / path.name
+        for path in sorted((DOCS / DISCUSSION_DIR.name).glob("*.md"))
+        if path.name not in {"index.md", "共编目录.md"}
+    )
     config.extra["discussion_files"] = [
         {
             "title": path.stem,
@@ -79,14 +103,21 @@ def on_config(config):
                 cwd=ROOT, capture_output=True, text=True, check=False,
             ).stdout.strip(),
         }
-        for path in sorted(DISCUSSION_DIR.glob("*.md"))
-        if path.name not in {"index.md", "共编目录.md"} and not is_synced_discussion(path)
+        for path in discussion_sources
     ]
     return config
 
 
 def export():
-    files = sorted(wiki_files())
+    files = []
+    markdown = {}
+    for path in sorted(wiki_files()):
+        if path.suffix.lower() == ".md":
+            content = (ROOT / path).read_text(encoding="utf-8-sig")
+            if is_private(path, content):
+                continue
+            markdown[path] = content
+        files.append(path)
     by_name = defaultdict(list)
     for path in files:
         key = path.stem if path.suffix.lower() == ".md" else path.name
@@ -150,7 +181,7 @@ def export():
             label = label.replace("[", "\\[").replace("]", "\\]")
             return f"[{label}]({url})"
 
-        raw = (ROOT / source).read_text(encoding="utf-8-sig")
+        raw = markdown[source]
         chunks = []
         start = 0
         for code in CODE.finditer(raw):
@@ -160,7 +191,9 @@ def export():
         chunks.append(WIKI_LINK.sub(convert, raw[start:]))
         content = "".join(chunks)
         if source == HOME:
-            content = "# 总览\n\n" + content
+            front_matter = FRONT_MATTER.match(content)
+            start = front_matter.end() if front_matter else 0
+            content = content[:start] + "\n# 总览\n\n" + content[start:]
         output.write_text(content, encoding="utf-8")
 
     for source, target in sorted(unresolved):

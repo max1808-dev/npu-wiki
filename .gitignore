@@ -1,6 +1,7 @@
 /.obsidian/
 /.venv/
 /.wiki-docs/
+/_private/
 /site/
 __pycache__/
 .env
