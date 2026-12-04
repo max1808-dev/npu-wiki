@@ -1,26 +1,29 @@
 # NX NPU 自定义指令集与寄存器定义
 
-> 本文依据《NPU RTL 分析项目：技术 Wiki 编写规范 v1.3》编写。设计决策以当前项目已经确认的 NICE + Register Configuration 方案 B 为基准；Arm Ethos-U65 RTL 作为寄存器组织和算子配置语义的参考，不代表新 NPU 必须复制其内部微架构。
+> 本文的设计决策以当前项目已经确认的 NICE + Register Configuration 方案 B 为基准；Arm Ethos-U65 RTL 作为寄存器组织和算子配置语义的参考，不代表新 NPU 必须复制其内部微架构。
 
 ## 文档信息
 
-| 项目 | 内容 |
-|---|---|
-| 文档名称 | NX NPU Custom Instruction Set and Register Specification |
-| 文档版本 | v0.1 |
-| 文档状态 | 设计提案 / 待硬件接口评审 |
-| 保密级别 | 内部保密 |
-| 分析对象 | 基于 Nuclei NICE 接口的自定义 NPU 指令集、配置寄存器和执行状态接口 |
-| 主要参考 RTL | Arm Ethos-U65 `ETHOSU65-ML006-r0p0-00eac0`，本次附件 `logical(4).tar` |
-| 接口规范 | Nuclei NICE Extension；Nuclei NACC 文档仅作辅助参考 |
-| 分析日期 | 2026-12-04 |
-| 关联文档 | 01 System Architecture；02 MAC Microarchitecture；03 DMA Engine；04 Memory Architecture；05 Tiling and Data Reuse；06 Cross-Operation Dataflow；10 Quantization and Activation；Wiki 编写规范 v1.3 |
+| 项目       | 内容                                                                                                                                                                                      |
+| -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 文档名称     | NX NPU Custom Instruction Set and Register Specification                                                                                                                                |
+| 文档版本     | v0.4                                                                                                                                                                                    |
+| 文档状态     | 设计提案 / 待硬件接口评审                                                                                                                                                                          |
+| 保密级别     | 内部保密                                                                                                                                                                                    |
+| 分析对象     | 基于 Nuclei NICE 接口的自定义 NPU 指令集、配置寄存器和执行状态接口                                                                                                                                              |
+| 主要参考 RTL | Arm NPU RTL                                                                                                                                                                             |
+| 接口规范     | Nuclei NICE Extension；Nuclei NACC 文档仅作辅助参考                                                                                                                                              |
+| 分析日期     | 2026-12-04                                                                                                                                                                              |
+| 关联文档     | 01 System Architecture；02 MAC Microarchitecture；03 DMA Engine；04 Memory Architecture；05 Tiling and Data Reuse；06 Cross-Operation Dataflow；10 Quantization and Activation；Wiki 编写规范 v1.3 |
 
 ## 变更历史
 
-| 版本 | 日期 | 修改内容 |
-|---|---|---|
-| v0.1 | 2026-12-04 | 建立 NX NPU 自定义指令集、NICE 编码约定、Arm 风格配置寄存器映射、任务提交和中断状态模型；标记尚待新 NPU RTL 确认的项目 |
+| 版本   | 日期         | 修改内容                                                                     |
+| ---- | ---------- | ------------------------------------------------------------------------ |
+| v0.1 | 2026-12-04 | 建立 NX NPU 自定义指令集、NICE 编码约定、Arm 风格配置寄存器映射、任务提交和中断状态模型 |
+| v0.2 | 2026-12-04 | 合并算子专用启动指令为统一 `nx.npu.start rd, rs1`，通过 OP_TYPE/OP_MODE 选择任务类型和子模式 |
+| v0.3 | 2026-12-04 | 将显式 M2M DMA 从计算任务 selector 中分离，新增独立 DMA 提交指令；定义多任务状态和错误管理 |
+| v0.4 | 2026-12-04 | DMA 提交指令调整为无源操作数的 `nx.npu.dma.start rd`；删除专用全局/任务状态查询指令，统一通过 `nx.npu.read` 读取寄存器；按最多 2 个任务记录定义独立 `TASK_STATUS` 与 `TASK_ERROR` 寄存器，状态 W1C 清除时自动清除对应错误码 |；精简 Memory Space 章节，仅保留 CPU/NPU 数据交换空间、NPU 内部相关 Buffer 划分及 Region 地址组织，删除通用地址分类、数据路径图和 Cache 一致性内容
 
 ## 1. 本文要解决的问题
 
@@ -30,20 +33,20 @@
 
 1. CPU 使用哪些自定义指令配置 NPU、启动算子和读取状态？
 2. 如何将 NICE 的 `rd/rs1/rs2` 操作数映射到 NPU 的内部配置寄存器？
-3. 如何保留 Arm Ethos-U65 的 IFM、OFM、Kernel、Weight、Scale、Accumulator、DMA 等寄存器组织？
-4. Conv2D、DepthwiseConv2D、Pool、Elementwise 和显式 DMA 如何启动？
+3. 如何尽可能保留 Arm Ethos-U65 的 IFM、OFM、Kernel、Weight、Scale、Accumulator、DMA 等寄存器设计风格？
+4. Conv2D、DepthwiseConv2D、Pool、Elementwise 和显式 M2M DMA 如何分别提交？
 5. 配置有效性、任务接受、任务完成和执行失败分别通过什么机制反馈？
 6. 如何避免把系统物理地址、Region-relative offset 和 NPU 内部 SRAM 地址混为一谈？
-7. 如何在不增加 ACK 指令的情况下处理执行完成和错误？
+7. 如何通过任务状态、错误通知和任务记录回收机制处理多任务完成？
 
-**核心设计结论：**采用 `nx.npu.config` 写入配置寄存器，采用独立的算子指令启动执行。配置指令立即返回配置有效/无效；算子指令立即返回任务是否被接受；实际执行完成或失败通过 NPU 中断和状态寄存器通知 CPU。指令集不定义 ACK 指令。
+**核心设计结论：**采用 `nx.npu.config` 写入配置寄存器，采用统一的 `nx.npu.start rd, rs1` 提交任务。`nx.npu.start` 的 `rs1.OP_TYPE` 只选择 Conv2D、Depthwise、Pool、Elementwise 等计算任务；显式 M2M DMA 使用独立的 `nx.npu.dma.start` 指令。算子类型不与 NICE 指令编码一一对应。配置指令立即返回配置有效/无效；`start` 立即返回任务是否被接受；实际执行完成或失败通过 NPU 中断、每任务状态记录和错误详情通知 CPU。
 
 ## 2. 分析范围与边界
 
 ### 2.1 本文包含
 
 - NICE 指令编码及请求/响应约定。
-- `nx.npu.config`、`nx.npu.read`、算子执行指令、状态读取和 DMA 提交指令。
+- `nx.npu.config`、`nx.npu.read`、计算任务提交 `nx.npu.start` 和 DMA 任务提交 `nx.npu.dma.start`。全局状态和任务状态均通过 `nx.npu.read` 读取。
 - Arm U65 风格的配置寄存器命名、分组、字段和地址组织。
 - NPU 任务上下文、执行状态、中断和错误反馈。
 - Conv2D 配置和执行示例。
@@ -58,17 +61,17 @@
 
 ### 2.3 证据与标记约定
 
-| 标记 | 含义 |
-|---|---|
-| `[Spec]` | Nuclei NICE 或相关接口规范明确规定的内容 |
-| `[RTL]` | 可由当前 Arm U65 参考 RTL 直接核实；不是新 NPU 已实现的证明 |
-| `[设计决策]` | 本项目已经确定的指令或接口设计约束 |
-| `[设计建议]` | 为形成完整架构而提出、仍需硬件评审确认的方案 |
-| `[推断]` | 根据参考 RTL 结构推导的设计含义 |
-| `[示例]` | 为说明配置和执行而构造的例子 |
-| `[待验证]` | 需要新 NPU RTL、Nuclei Core 配置、仿真或 SoC 集成验证的事项 |
+| 标记       | 含义                                         |
+| -------- | ------------------------------------------ |
+| `[Spec]` | Nuclei NICE 或相关接口规范明确规定的内容                 |
+| `[RTL]`  | 可由当前 Arm U65 参考 RTL 直接核实；不是新 NPU 已实现的证明    |
+| `[设计决策]` | 本项目已经确定的指令或接口设计约束                          |
+| `[设计建议]` | 为形成完整架构而提出、仍需硬件评审确认的方案                     |
+| `[推断]`   | 根据参考 RTL 结构推导的设计含义                         |
+| `[示例]`   | 为说明配置和执行而构造的例子                             |
+| `[待验证]`  | 需要新 NPU RTL、Nuclei Core 配置、仿真或 SoC 集成验证的事项 |
 
-**重要边界：**当前附件中的 `logical(4).tar` 是 Arm Ethos-U65 参考 RTL，不是新 NPU RTL。因此，文中标记为 `[RTL]` 的内容仅证明参考设计的组织方式和字段语义；本规范中的 NX 指令、状态寄存器和中断行为属于新 NPU 的设计定义或建议。
+**重要边界：**文中标记为 `[RTL]` 的内容仅证明参考设计的组织方式和字段语义；本规范中的 NX 指令、状态寄存器和中断行为属于新 NPU 的设计定义或建议。
 
 ## 3. 背景与关键概念
 
@@ -82,24 +85,24 @@ NICE 请求通过 `nice_req_valid && nice_req_ready` 完成接受握手。请求
 
 本设计使用的 NICE 信号如下：
 
-| 信号 | 方向（相对 NICE Co-unit） | NX NPU 用途 |
-|---|---|---|
-| `nice_req_valid` / `nice_req_ready` | Request / handshake | 接收 CPU 发出的自定义指令 |
-| `nice_req_instr` | Input to NPU | 完整 32-bit 指令编码 |
-| `nice_req_rs1` / `nice_req_rs2` | Input to NPU | Register ID、配置值或 Pool/Elementwise mode |
-| `nice_req_mmode` | Input to NPU | 当前 CPU 指令执行特权级；用于访问权限检查 |
-| `nice_rsp_1cyc_type` | Output from NPU | 指示返回 One-Cycle Response |
-| `nice_rsp_1cyc_dat` | Output from NPU | 返回配置结果、任务接受结果或寄存器数据 |
-| `nice_rsp_1cyc_err` | Output from NPU | 仅用于非法/不支持指令等架构级错误；普通配置无效不使用该信号 |
-| `nice_rsp_multicyc_*` | Output/handshake | v0.1 不使用；长时间任务不占用 NICE 多周期响应 |
+| 信号                                  | 方向（相对 NICE Co-unit） | NX NPU 用途                                                 |
+| ----------------------------------- | ------------------- | --------------------------------------------------------- |
+| `nice_req_valid` / `nice_req_ready` | Request / handshake | 接收 CPU 发出的自定义指令                                           |
+| `nice_req_instr`                    | Input to NPU        | 完整 32-bit 指令编码                                            |
+| `nice_req_rs1` / `nice_req_rs2`     | Input to NPU        | Register ID、配置值或 Pool/Elementwise mode                    |
+| `nice_req_mmode`                    | Input to NPU        | 当前 CPU 指令执行特权级；用于访问权限检查                                   |
+| `nice_rsp_1cyc_type`                | Output from NPU     | 指示返回 One-Cycle Response                                   |
+| `nice_rsp_1cyc_dat`                 | Output from NPU     | 返回配置结果、任务接受结果或寄存器数据                                       |
+| `nice_rsp_1cyc_err`                 | Output from NPU     | 仅用于非法/不支持指令等架构级错误；普通配置无效不使用该信号                            |
+| `nice_rsp_multicyc_*`               | Output/handshake    | v0.1 不使用；长时间任务不占用 NICE 多周期响应                              |
 | `nice_icb_cmd_*` / `nice_icb_rsp_*` | NICE memory channel | v0.1 不使用于 Tensor/Weight/Scale DMA；数据搬运由 NPU DMA Master 发起 |
-| `nice_mem_holdup` | NICE memory hold | v0.1 不使用，因为 NPU 大块 DMA 不经 CPU LSU |
+| `nice_mem_holdup`                   | NICE memory hold    | v0.1 不使用，因为 NPU 大块 DMA 不经 CPU LSU                         |
 
 `nice_req_rs3` 和 pair-register 信号也不使用；本指令集只使用整数 GPR 的 `rs1/rs2`。
 
-### 3.2 NICE 与 NACC 不是同一层接口
+### 3.2 需要的NICE接口功能
 
-NICE 是 CPU 指令级协处理接口；NACC 文档描述的是一个 NPU 外设/加速器寄存器和总线接口模型。本文采用 NICE 作为 CPU 发起自定义操作的接口，不直接照搬 NACC 的 MMIO 寄存器布局。
+NICE 是 CPU 指令级协处理接口。本文采用 NICE 作为 CPU 发起自定义操作的接口。
 
 NICE 的 `nice_icb_cmd_*` 是 NICE Core 通过 CPU LSU 访问 CPU 地址空间的内存通道。本设计的 IFM、Weight、Bias/Scale 和 OFM 大块数据搬运由 NPU 自己的 DMA Master 完成，不通过 NICE LSU 通道逐字搬运。
 
@@ -108,29 +111,74 @@ NICE 的 `nice_icb_cmd_*` 是 NICE Core 通过 CPU LSU 访问 CPU 地址空间�
 `[设计决策]` 采用两阶段模型：
 
 1. **配置阶段：**CPU 使用 `nx.npu.config` 将寄存器 ID 和 32-bit 配置值写入 NPU 配置寄存器组。
-2. **执行阶段：**CPU 使用 `nx.npu.conv2d`、`nx.npu.pool` 等算子指令，要求 NPU 校验当前配置并启动任务。
+2. **执行阶段：**CPU 使用统一的 `nx.npu.start rd, rs1` 提交任务；`rs1` 指定 OP_TYPE 和可选 OP_MODE，NPU 据此校验当前配置并启动对应任务。
 
-配置指令和执行指令分离。一个算子任务需要的张量地址、形状、Stride、Padding、精度、Accumulator、Activation 和量化参数，都由配置寄存器提供；算子指令只选择要执行的操作类型及必要的少量操作模式参数。
+配置指令和执行指令分离。一个算子任务需要的张量地址、形状、Stride、Padding、精度、Accumulator、Activation 和量化参数，都由配置寄存器提供；`nx.npu.start` 只通过 `rs1` 选择执行类型及必要的少量操作模式参数。
 
-### 3.4 三类地址必须严格区分
+### 3.4 CPU–NPU 数据交互与 NPU 内部 Memory Space
 
-| 地址类型 | 含义 | 示例 | 谁使用 |
-|---|---|---|---|
-| 系统物理/总线地址 | SoC DMA Master 实际访问的地址空间地址 | `0x80000000` | NPU DMA、SoC Interconnect、内存控制器 |
-| Region-relative offset | 相对某个 Region Base Pointer 的偏移 | `0x00010000` | IFM/OFM/Weight/Scale DMA 地址生成逻辑 |
-| NPU 内部 SRAM 地址 | NPU 内部 IB/AB/OB 等存储区域的 Bank/Row 或逻辑地址 | `AB_START`、`IFM_IB_END` | MAC、AO、DMA 内部 SRAM 端口 |
+本节只定义指令集视角下与数据交互相关的存储空间：CPU 与 NPU 之间交换数据使用的系统内存，以及 NPU 内部用于接收、暂存和输出这些数据的 Buffer。NPU SRAM 的 Bank、容量和具体微架构组织由 Memory Architecture 文档定义。
 
-`[RTL]` Arm U65 参考 RTL 中，`BASEP0..BASEP7` 保存 Region Base Pointer；`IFM_REGION`、`OFM_REGION`、`WEIGHT_REGION`、`SCALE_REGION` 选择相应 Region；`IFM_BASE*`、`OFM_BASE*`、`WEIGHT_BASE` 和 `SCALE_BASE` 保存相对偏移。不能把这些 offset 直接当成完整系统物理地址。
+#### 3.4.1 CPU–NPU 数据交换空间
 
-### 3.5 `M1` 字段的含义
+**CPU–NPU Shared System Memory** 是 CPU 与 NPU 交换 Tensor 数据的系统内存空间。CPU 将输入数据、模型参数和输出缓冲区放在该空间中；NPU 通过 DMA 读取输入和参数，并将计算结果写回该空间。
+
+| 数据类型 | 传输方向 | 用途 |
+|---|---|---|
+| IFM | Shared System Memory → NPU | 输入 Feature Map |
+| Weight | Shared System Memory → NPU | 模型权重 |
+| Bias / Scale / Quantization Parameters | Shared System Memory → NPU | Bias、量化 Scale、Shift 等参数 |
+| OFM | NPU → Shared System Memory | 输出 Feature Map |
+| 中间 Tensor | 依执行策略决定 | 可保留在 NPU 内部 Buffer，或写回 Shared System Memory |
+
+该空间可以由 SoC 的 DRAM 或系统 SRAM 实现。具体物理介质和地址范围由 SoC Memory Map 决定；本指令集定义 CPU 配置 NPU DMA 访问地址的方式，不定义 SoC 的物理内存布局。
+
+#### 3.4.2 NPU 内部数据 Buffer
+
+NPU 从 Shared System Memory 读取的数据进入 NPU 内部 Buffer，供计算单元使用；计算结果也可能先保存在内部 Buffer，再由 DMA 写回 Shared System Memory。
+
+| NPU 内部空间 | 保存的数据 | 数据交互用途 |
+|---|---|---|
+| IFM Buffer | IFM Tile | 接收从系统内存搬入的输入数据，供 MAC/计算单元读取 |
+| Weight Buffer | Weight Tile | 接收模型权重，供 MAC 阵列读取 |
+| Bias / Scale Buffer | Bias、Scale、Shift 等参数 | 为累加结果处理和输出量化提供参数 |
+| OFM Buffer | 输出 Feature Map Tile / 中间结果 | 暂存计算输出，供后续处理或 DMA 写回 |
+| Accumulator Buffer | MAC 部分和、累加结果 | 保存计算过程中的累加数据，供后续计算和输出处理使用 |
+
+以上是逻辑用途划分，不表示每类 Buffer 必须对应独立物理 SRAM。实际是否共享 SRAM、如何分 Bank、容量和地址范围由 NPU Memory Architecture 决定。
+
+#### 3.4.3 Region 与系统内存地址
+
+CPU 通过配置寄存器提供 NPU DMA 所需的系统内存地址。参考 U65 的 Region 组织方式，采用 Region Base Pointer 加相对 Offset 的寻址形式：
+
+```text
+NPU_DMA_Address = BASEP[region_id] + region_offset
+```
+
+| 字段 | 用途 |
+|---|---|
+| `BASEP0..BASEP7` | Region 的系统内存基地址 |
+| `region_id` | 由 IFM、OFM、Weight、Scale 或 DMA 配置选择对应 Region |
+| `region_offset` | 相对于所选 Region 基地址的偏移 |
+
+Region 是 NPU DMA 对系统内存地址范围的逻辑组织方式，不代表独立物理 Memory，也不代表 NPU 内部 SRAM。Region 数量、Base Pointer 位宽和地址范围以本设计最终寄存器定义为准。
+
+#### 3.4.4 数据交互与配置关系
+
+- IFM、Weight、Bias/Scale 和 OFM 的系统内存位置由对应的 Region 与 Base/Offset 配置寄存器指定。
+- NPU 内部 Buffer 的位置或边界由对应的内部 Buffer 配置字段指定，例如 `AB_START`、`IFM_IB_END` 等。
+- 自动数据搬运由算子任务配置触发；显式 M2M DMA 由 `nx.npu.dma.start` 提交。
+- CPU 不通过 NICE 指令逐字读写 IFM/Weight/OFM 数据；CPU 配置地址和任务参数，数据由 NPU DMA 与内部数据通路搬运。
+
+### 3.6 `M1` 字段的含义
 
 Arm 风格的 `*_M1` 表示“实际数量减一”编码：
 
-\[
+[
 N = M1 + 1
-\]
+]
 
-例如 `OFM_WIDTH_M1=7` 表示 OFM 宽度为 8。`OFM_BLK_WIDTH_M1` 等 Block 字段还涉及 uBlock 粒度，不能简单理解为像素宽度；具体解释见 Tiling 相关寄存器说明。
+例如 `OFM_WIDTH_M1=7` 表示 OFM 宽度为 8。
 
 ## 4. 整体架构 / 总体流程
 
@@ -187,7 +235,7 @@ flowchart TD
 | CPU → NICE | `nx.npu.*` 指令 | CPU 执行自定义指令 | NICE 接口开始一次请求 | 指令请求 |
 | NICE → Decoder | 指令字、`rs1`、`rs2` | CPU/NICE 请求通道 | Decoder 根据 opcode/funct7 识别操作并读取操作数 | 指令和操作数 |
 | Decoder → Config Bank | Register ID、32-bit value | `nx.npu.config` 指令 | 更新对应配置寄存器 | 配置写入 |
-| Decoder → Status | 状态/寄存器读取请求 | `nx.npu.status` 或 `nx.npu.read` 指令 | 选择对应状态或寄存器值并送回 NICE 响应路径 | 读请求 |
+| Decoder → Status | 状态/寄存器读取请求 | `nx.npu.read` 或 `nx.npu.read` 指令 | 选择对应状态或寄存器值并送回 NICE 响应路径 | 读请求 |
 | Config Bank → Validator | 当前任务配置字段 | 执行指令触发校验 | 检查配置完整性和字段合法性 | 配置输入 |
 | Validator → Descriptor | 校验通过的配置快照 | Validator | 保存本次任务的独立参数 | 任务上下文 |
 | Descriptor → Task Controller | 完整任务描述符 | 提交逻辑 | 启动相应算子执行流程 | 任务提交 |
@@ -238,21 +286,43 @@ flowchart TD
 
 ### 5.2 指令总表
 
+**设计原则：NICE 指令编码表示少量控制原语，不与算子数量一一对应。** 计算任务由 `nx.npu.start` 统一提交；独立 DMA 任务由 `nx.npu.dma.start` 提交。两者共享 NICE 接口和任务状态管理机制，但不共享任务类型语义。
+
 | 指令 | `funct7[3:0]` | `xd` | `xs1` | `xs2` | 操作数约定 | 功能 |
 |---|---:|---:|---:|---:|---|---|
-| `nx.npu.config rd, rs1, rs2` | `0x0` | 1 | 1 | 1 | `rs1`=Register ID；`rs2`=32-bit value | 写 NPU 配置寄存器，返回配置是否有效 |
-| `nx.npu.read rd, rs1` | `0x1` | 1 | 1 | 0 | `rs1`=Register ID | 读取一个 NPU 寄存器 |
-| `nx.npu.conv2d rd` | `0x2` | 1 | 0 | 0 | 无 | 提交 Conv2D 任务 |
-| `nx.npu.depthwise rd` | `0x3` | 1 | 0 | 0 | 无 | 提交 DepthwiseConv2D 任务 |
-| `nx.npu.pool rd, rs1` | `0x4` | 1 | 1 | 0 | `rs1`=Pool mode | 提交 Pool/Reduce 任务 |
-| `nx.npu.elementwise rd, rs1` | `0x5` | 1 | 1 | 0 | `rs1`=Elementwise mode | 提交 Elementwise 任务 |
-| `nx.npu.dma rd` | `0x6` | 1 | 0 | 0 | 无 | 提交显式 M2M DMA 任务 |
-| `nx.npu.status rd` | `0x7` | 1 | 0 | 0 | 无 | 读取 NPU 全局状态 |
-| Reserved | `0x8–0xF` | — | — | — | — | 保留，不得由软件使用 |
+| `nx.npu.config rd, rs1, rs2` | `0x0` | 1 | 1 | 1 | `rs1` = Register ID；`rs2` = 32-bit value | 写配置寄存器，返回配置是否有效 |
+| `nx.npu.read rd, rs1` | `0x1` | 1 | 1 | 0 | `rs1` = Register ID | 读取 NPU 寄存器 |
+| `nx.npu.start rd, rs1` | `0x2` | 1 | 1 | 0 | `rs1` = Compute Selector | 提交计算任务 |
+| `nx.npu.dma.start rd` | `0x3` | 1 | 0 | 0 | 无源操作数；DMA 参数来自配置寄存器 | 提交已配置的 DMA 任务 |
+| Reserved | `0x4–0xF` | — | — | — | — | 保留 |
 
-所有指令均使用 `custom-0` opcode，`funct7[6:4]=000`。`xd/xs1/xs2` 必须与上表一致。
+以上 `funct7[3:0]` 是本项目的编码提案；`funct7[6:4]=000`、`custom-0` 和 `xd/xs1/xs2` 组合仍须与目标 Nuclei Core 的 NICE Decode 约束及现有扩展做冲突检查。
 
-### 5.2.1 Arm U65 命令到 NX 指令的映射
+#### 5.2.1 `nx.npu.start` 的 Compute Selector
+
+`nx.npu.start` 的 `rs1` 只描述计算操作，不包含 DMA 操作：
+
+| `rs1` 位 | 字段 | 含义 |
+|---|---|---|
+| `[3:0]` | `OP_TYPE` | 计算任务类别 |
+| `[7:4]` | `OP_MODE` | Pool/Elementwise 子模式 |
+| `[31:8]` | Reserved | 必须为 0；RV64 下 `[XLEN-1:32]` 也必须为 0 |
+
+| `OP_TYPE` | 名称 | `OP_MODE` | 任务含义 |
+|---:|---|---|---|
+| `0x0` | CONV2D | 必须为 0 | 普通卷积 |
+| `0x1` | DEPTHWISE | 必须为 0 | 深度卷积 |
+| `0x2` | POOL | Pool mode | Pool/Reduce |
+| `0x3` | ELEMENTWISE | Elementwise mode | Elementwise 运算 |
+| `0x4–0xF` | Reserved | — | 不支持 |
+
+新增计算算子优先扩展 OP_TYPE；新增同类算子模式扩展 OP_MODE，不自动消耗新的 NICE 指令编码。
+
+#### 5.2.2 DMA 参数配置
+
+`nx.npu.dma.start rd` 不携带 `rs1` 或其他源操作数。DMA 的源/目的 Region、Offset、Length、Size、Stride、Skip 和控制模式全部通过 DMA 配置寄存器写入。指令只负责提交已经配置好的 DMA 描述符。
+
+### 5.2.3 Arm U65 命令到 NX 指令的映射
 
 Arm U65 的 `NPU_SET_*` 是命令流中的寄存器配置命令，`NPU_OP_*` 是命令流中的操作/控制命令。NX 不把每一个 `NPU_SET_*` 都设计成独立的 RISC-V 指令，而是将配置命令统一映射为 Register ID，由 `nx.npu.config` 写入。
 
@@ -264,11 +334,11 @@ Arm U65 的 `NPU_SET_*` 是命令流中的寄存器配置命令，`NPU_OP_*` 是
 | `NPU_SET_ACC_FORMAT` / `NPU_SET_AB_START` | `nx.npu.config` + Accumulator Register ID | 保留 Accumulator 格式和内部 Buffer 起点 |
 | `NPU_SET_ACTIVATION_*` | `nx.npu.config` + Activation Register ID | 保留 Activation Function 和 Clip Range |
 | `NPU_SET_WEIGHT_*` / `NPU_SET_SCALE_*` | `nx.npu.config` + Weight/Scale Register ID | 保留参数流地址、长度和 Region |
-| `NPU_OP_CONV` | `nx.npu.conv2d` | 独立算子提交指令 |
-| `NPU_OP_DEPTHWISE` | `nx.npu.depthwise` | 独立算子提交指令 |
-| `NPU_OP_POOL` | `nx.npu.pool rd, rs1` | Pool mode 通过 `rs1` 指定 |
-| `NPU_OP_ELEMENTWISE` | `nx.npu.elementwise rd, rs1` | Elementwise mode 通过 `rs1` 指定 |
-| `NPU_OP_DMA_START` | `nx.npu.dma` | 启动显式 M2M DMA |
+| `NPU_OP_CONV` | `nx.npu.start`，`OP_TYPE=CONV2D` | 统一计算任务提交入口 |
+| `NPU_OP_DEPTHWISE` | `nx.npu.start`，`OP_TYPE=DEPTHWISE` | 统一计算任务提交入口 |
+| `NPU_OP_POOL` | `nx.npu.start`，`OP_TYPE=POOL` | Pool mode 通过 `rs1.OP_MODE` 指定 |
+| `NPU_OP_ELEMENTWISE` | `nx.npu.start`，`OP_TYPE=ELEMENTWISE` | Elementwise mode 通过 `rs1.OP_MODE` 指定 |
+| `NPU_OP_DMA_START` | `nx.npu.dma.start rd` | 独立 DMA 提交指令，参数来自 DMA 配置寄存器 |
 | `NPU_OP_DMA_WAIT` | 不定义直接对应指令 | 采用状态寄存器和 IRQ 异步通知，不阻塞等待 |
 | `NPU_OP_IRQ` | 不定义直接对应指令 | 任务完成/失败由 NPU 事件自动产生 IRQ |
 | `NPU_OP_STOP` | v0.1 不定义 | 若新 NPU 需要可取消任务，后续单独定义安全停止语义 |
@@ -314,7 +384,7 @@ nx.npu.config rd, rs1, rs2
 **局部校验与完整校验的区别**
 
 - `nx.npu.config` 只负责单个寄存器的局部合法性检查，例如 Register ID、枚举值、保留位、地址高位和字段范围。
-- 完整任务是否具备执行条件，由 `nx.npu.conv2d`、`nx.npu.pool` 等执行指令触发全局配置校验。
+- 完整任务是否具备执行条件，由 `nx.npu.start` 根据 Compute Selector 选择算子后触发计算配置校验；`nx.npu.dma.start` 根据 DMA 配置寄存器触发 DMA 描述符校验。
 - 配置写入失败通过 `rd.CFG_VALID=0` 返回，不使用 `nice_rsp_1cyc_err` 将普通配置错误转化为 Illegal Instruction Exception。
 
 ### 5.4 `nx.npu.read` — 读取 NPU 寄存器
@@ -327,54 +397,54 @@ nx.npu.read rd, rs1
 
 `rs1[15:0]` 为 Register ID，`rs1[XLEN-1:16]` 必须为 0。成功时 `rd` 返回 32-bit 寄存器值并零扩展到 XLEN。读取不存在或不可读的 Register ID 时，建议返回 `0xFFFFFFFF` 并设置 `NPU_EXEC_STATUS.BAD_REG_ACCESS`；该错误不应被误报为 NPU 计算任务失败。
 
-`nx.npu.status rd` 是常用状态读取快捷指令，其返回值等价于读取 Arm 风格的 `NPU_STATUS`（Register ID `0x0004`）；详细执行阶段可通过 `nx.npu.read` 读取 `NPU_EXEC_STATUS`（`0x0C00`）。
+`nx.npu.read rd` 是常用状态读取快捷指令，其返回值等价于读取 Arm 风格的 `NPU_STATUS`（Register ID `0x0004`）；详细执行阶段可通过 `nx.npu.read` 读取 `NPU_EXEC_STATUS`（`0x0C00`）；指定任务的生命周期和错误详情分别通过 `nx.npu.read`、`nx.npu.read` 查询。
 
-### 5.5 算子执行指令
+### 5.5 `nx.npu.start` — 统一任务提交指令
 
-执行指令读取当前配置寄存器组中的任务上下文。执行指令到达后，NPU 必须先检查任务上下文；校验成功且执行资源可用时，复制配置快照并接受任务。
-
-#### 5.5.1 `nx.npu.conv2d`
+**汇编格式**
 
 ```asm
-nx.npu.conv2d rd
+nx.npu.start rd, rs1
 ```
 
-启动普通 Conv2D。IFM、OFM、Kernel、Weight、Scale/Bias、Accumulator、Activation、Tiling 和 Region 参数均来自配置寄存器。
+所有 NPU 任务共用该提交入口。Tensor 地址、Shape、Stride、Padding、精度和量化参数仍由 `nx.npu.config` 写入配置寄存器；`rs1` 只选择任务类别及必要的子模式。
 
-#### 5.5.2 `nx.npu.depthwise`
+#### 5.5.1 OP_TYPE = CONV2D
 
 ```asm
-nx.npu.depthwise rd
+li      t0, NX_NPU_OP_CONV2D
+nx.npu.start t1, t0
 ```
 
-启动 DepthwiseConv2D。IFM/OFM、Kernel、Stride、Padding、Precision、Quantization 等参数来自配置寄存器；Weight 的组织和消费方式由新 NPU RTL 定义。
+启动普通 Conv2D。IFM、OFM、Kernel、Weight、Scale/Bias、Accumulator、Activation、Tiling 和 Region 参数均来自配置寄存器。`OP_MODE` 必须为 0。
 
-#### 5.5.3 `nx.npu.pool`
+#### 5.5.2 OP_TYPE = DEPTHWISE
 
 ```asm
-nx.npu.pool rd, rs1
+li      t0, NX_NPU_OP_DEPTHWISE
+nx.npu.start t1, t0
 ```
 
-`rs1[1:0]` 定义 Pool mode：
+启动 DepthwiseConv2D。IFM/OFM、Kernel、Stride、Padding、Precision 和 Quantization 等参数来自配置寄存器。`OP_MODE` 必须为 0。
 
-| `rs1[1:0]` | 模式 | Arm U65 参考语义 |
+#### 5.5.3 OP_TYPE = POOL
+
+`OP_MODE` 定义 Pool mode：
+
+| OP_MODE | 模式 | Arm U65 参考语义 |
 |---:|---|---|
 | `0` | MAX | `OP_POOL_MAX` |
 | `1` | AVG | `OP_POOL_AVG` |
 | `2` | REDUCE_SUM | `OP_REDUCE_SUM` |
-| `3` | Reserved | 不支持 |
+| `3–15` | Reserved | 不支持 |
 
-其余 `rs1` 位必须为 0。Kernel、Stride、Padding、IFM/OFM Shape 和数据精度由配置寄存器提供。U65 对未识别 Pool mode 的参考行为会回退到 MAX；NX 建议将 Reserved mode 直接判为非法并返回 `BAD_ENUM`，避免静默改变算子语义。
+Kernel、Stride、Padding、IFM/OFM Shape 和数据精度由配置寄存器提供。NX 建议对 Reserved mode 返回 `BAD_ENUM`，不静默回退到其他运算。
 
-#### 5.5.4 `nx.npu.elementwise`
+#### 5.5.4 OP_TYPE = ELEMENTWISE
 
-```asm
-nx.npu.elementwise rd, rs1
-```
+`OP_MODE` 定义 Elementwise mode：
 
-`rs1[3:0]` 定义 Elementwise mode：
-
-| `rs1[3:0]` | 模式 | Arm U65 参考语义 |
+| OP_MODE | 模式 | Arm U65 参考语义 |
 |---:|---|---|
 | `0` | MUL | Elementwise multiply |
 | `1` | ADD | Elementwise add |
@@ -388,38 +458,147 @@ nx.npu.elementwise rd, rs1
 | `9` | SHL | Shift left |
 | `10–15` | Reserved | 不支持 |
 
-其余 `rs1` 位必须为 0。第二输入张量、Broadcast、Scalar、Zero Point 和量化参数通过 IFM2/OPA/OPB 配置寄存器提供。U65 对未识别 Elementwise mode 的参考行为会回退到 MUL；NX 建议将 Reserved mode 直接判为非法并返回 `BAD_ENUM`。
+第二输入张量、Broadcast、Scalar、Zero Point 和量化参数通过 IFM2/OPA/OPB 配置寄存器提供。NX 建议对 Reserved mode 返回 `BAD_ENUM`。
 
-#### 5.5.5 `nx.npu.dma`
+#### 5.5.6 Selector 校验
+
+1. 未定义的 OP_TYPE：拒绝任务，返回 `BAD_SELECTOR`。
+2. 对当前 OP_TYPE 不适用但非零的 OP_MODE：拒绝任务，返回 `BAD_SELECTOR`。
+3. Pool/Elementwise 的 Reserved OP_MODE：拒绝任务，返回 `BAD_ENUM`。表中 OP_MODE 数值是逻辑模式值，写入 selector 时放在 `rs1[7:4]`，即 `rs1 = (OP_MODE << 4) | OP_TYPE`。
+4. `rs1[31:8]` 非零：拒绝任务，返回 `BAD_SELECTOR`。
+5. selector 合法后，NPU 再执行完整配置校验、资源检查和任务上下文快照。
+6. selector 合法不代表配置完整，也不代表任务必然被接受。
+
+### 5.6 `nx.npu.dma.start` — 独立 DMA 任务提交指令
+
+**汇编格式**
 
 ```asm
-nx.npu.dma rd
+nx.npu.dma.start rd
 ```
 
-启动显式 Memory-to-Memory（M2M）搬运。源 Region、目的 Region、源/目的 Offset、Length、Size 和 Skip 参数来自 DMA0 配置寄存器。U65 参考命令流还具有 `DMA_START` / `DMA_WAIT` 两类命令；NX 设计不定义 `nx.npu.dma_wait`，DMA 完成通过状态寄存器和 IRQ 反馈。
+`nx.npu.dma.start` 专门提交软件显式请求的 DMA 任务，与 `nx.npu.start` 的计算任务语义分离。
 
-普通 Conv2D 所需的 IFM、Weight、Bias/Scale 和 OFM 搬运由 NPU 算子执行流程自动协调；`nx.npu.dma` 不替代这些专用数据通道，仅用于软件显式请求的 M2M 搬运。
+- DMA 源/目的 Region、Offset、Length、Size、Skip 等参数来自 DMA0 配置寄存器。
+- DMA 模式通过 DMA 配置寄存器中的 `DMA_CONTROL` 字段指定。
+- `rd` 返回任务是否被接受以及分配的 Task ID。
+- DMA 任务与计算任务使用独立的提交队列/反压资源；一个队列满不应仅因另一个队列满而被拒绝。
+- Conv2D/Depthwise/Pool 内部为取 IFM、Weight、Bias/Scale 和写回 OFM 而触发的数据搬运，仍由 NPU 内部自动调度，不要求 CPU 显式发出 `nx.npu.dma.start`。
 
-### 5.6 执行指令返回值 `NPU_SUBMIT_RESULT`
+### 5.7 Task ID、任务状态与错误记录
 
-算子执行指令和 `nx.npu.dma` 均通过 NICE 单周期响应返回“任务是否被接受”，而不是等待整个 NPU 计算完成。
+当前设计按**最多 2 个有效任务记录**定义 Task Record。计算任务和显式 DMA 任务都使用这两个任务记录资源；实际可同时接受的任务数受任务记录和对应执行队列资源约束。
+
+每次 `nx.npu.start` 或 `nx.npu.dma.start` 被接受时，NPU 分配一个 Task ID（当前仅使用 ID 0 和 ID 1），并在 `TASK_STATUS` 和 `TASK_ERROR` 两个独立寄存器中维护该任务的状态和错误码。Task ID 通过提交指令的 `rd` 返回。
+
+#### 5.7.1 Task State 编码
+
+| 编码 | 状态 | 含义 |
+|---:|---|---|
+| `000` | `NONE` | 当前 Task Slot 没有有效任务记录 |
+| `001` | `QUEUED` | 任务已接受，等待执行资源 |
+| `010` | `RUNNING` | 任务正在执行 |
+| `011` | `COMPLETED` | 任务成功完成 |
+| `100` | `ERROR` | 任务执行失败 |
+| `101–111` | Reserved | 保留 |
+
+`COMPLETED` 和 `ERROR` 是终态。软件不得将 `QUEUED` 或 `RUNNING` 清除为 `NONE`。
+
+#### 5.7.2 Task Error Code 编码
+
+每个 Task Slot 分配 4-bit 错误码。`0x0` 表示无错误，其余编码如下：
+
+| 编码 | 名称 | 含义 |
+|---:|---|---|
+| `0x0` | `NONE` | 无错误 |
+| `0x1` | `INVALID_CONFIG` | 任务配置非法或缺少必需配置 |
+| `0x2` | `INVALID_ADDRESS` | 外部地址或 Region 地址非法 |
+| `0x3` | `INVALID_SHAPE` | Tensor Shape 或尺寸关系非法 |
+| `0x4` | `INVALID_FORMAT` | 数据格式或精度不支持 |
+| `0x5` | `DMA_ERROR` | DMA 读写事务失败 |
+| `0x6` | `SRAM_ACCESS_ERROR` | NPU 内部 SRAM 访问错误 |
+| `0x7` | `COMPUTE_ERROR` | 计算单元执行错误 |
+| `0x8` | `RESOURCE_ERROR` | 任务执行所需资源不可用或资源冲突 |
+| `0x9` | `TIMEOUT` | 任务执行超时 |
+| `0xA` | `ABORTED` | 任务被硬件/系统终止 |
+| `0xB–0xF` | Reserved | 保留扩展 |
+
+错误码由硬件在任务失败时写入对应 Task Slot。任务成功时错误码保持 `0x0`。4-bit 编码目前可覆盖已列出的 11 个编码（含 NONE），保留 5 个编码供后续扩展。
+
+#### 5.7.3 `TASK_STATUS` 与 `TASK_ERROR` 寄存器布局
+
+状态和错误码使用**两个独立的 32-bit 寄存器**，每个寄存器分别管理最多两个 Task Slot。
+
+**`TASK_STATUS`（32-bit，状态寄存器）**
+
+| 位 | 字段 | 位宽 | 含义 |
+|---|---|---:|---|
+| `[2:0]` | `TASK0_STATE` | 3 | Task 0 生命周期状态 |
+| `[5:3]` | `TASK1_STATE` | 3 | Task 1 生命周期状态 |
+| `[31:6]` | Reserved | 26 | 读 0，写入忽略 |
+
+**`TASK_ERROR`（32-bit，错误码寄存器）**
+
+| 位 | 字段 | 位宽 | 含义 |
+|---|---|---:|---|
+| `[3:0]` | `TASK0_ERROR` | 4 | Task 0 错误码 |
+| `[7:4]` | `TASK1_ERROR` | 4 | Task 1 错误码 |
+| `[31:8]` | Reserved | 24 | 读 0，写入忽略 |
+
+两个寄存器均通过通用读取指令访问：
+
+```asm
+li          t0, TASK_STATUS
+nx.npu.read t1, t0
+
+li          t0, TASK_ERROR
+nx.npu.read t2, t0
+```
+
+不定义独立的 `nx.npu.status`、`nx.npu.task_status` 或 `nx.npu.task_error` 指令。
+
+#### 5.7.4 `TASK_STATUS` 更新和 W1C 语义
+
+- 硬件负责将 Task Slot 状态按 `NONE → QUEUED → RUNNING → COMPLETED/ERROR` 更新。
+- 任务进入 `ERROR` 时，硬件在 `TASK_ERROR` 中对应 Task Slot 的 4-bit 字段写入错误码。
+- 任务成功进入 `COMPLETED` 时，对应 `TASK_ERROR` 保持 `0x0`。
+- 软件对 `TASK_STATUS` 中某个 Task Slot 的 STATE 字段执行 W1C 清除时，硬件将该 Slot 的 STATE 置为 `NONE`，并同步将 `TASK_ERROR` 中该 Slot 的错误码清零。
+- 清除 Task 0 不影响 Task 1，反之亦然。
+- `QUEUED` 和 `RUNNING` 状态不可由软件清除；对非终态 Slot 的清除请求应被忽略或报告非法写入，不得中止正在执行的任务。
+- `TASK_STATUS` 读取为 RO 语义；仅定义的状态字段清除操作允许软件写入。`TASK_ERROR` 对软件为 RO，错误码只能由硬件写入，并由对应 `TASK_STATUS` 终态清除操作同步清零。
+- 由于 STATE 是编码字段而非独立 Sticky 位，W1C 按 Task Slot 字段粒度定义：软件向目标 `TASKx_STATE` 字段写入全 1 清除码 `3'b111`，表示请求清除该 Slot；硬件仅在当前状态为 `COMPLETED` 或 `ERROR` 时接受该请求，并原子地清除该 Slot 的 STATE 和对应 `TASK_ERROR` 字段。该字段级清除约定必须在 RTL 和软件头文件中保持一致。
+
+#### 5.7.5 Task Slot 回收与复用
+
+任务记录清除即完成 Task Slot 回收，不再单独定义 `Task Slot W1C` 寄存器。
+
+- 仅允许回收 `COMPLETED` 或 `ERROR` 状态的 Task Slot。
+- W1C 清除目标 Slot 后，该 Slot 的 STATE 和 ERROR 同步变为 `NONE` 和 `0x0`，可供后续任务分配。
+- `QUEUED` / `RUNNING` Slot 不得被软件回收。
+- 任务完成/错误事件必须先进入 IRQ 事件保持路径，再允许软件回收对应 Slot，避免丢失未处理事件。
+- Task ID 仅为两个 Slot 的标识（0/1）；若未来增加任务记录数量，再评估 Generation 字段和更宽 Task ID。
+
+### 5.8 执行指令返回值 `NPU_SUBMIT_RESULT`
+
+`nx.npu.start` 和 `nx.npu.dma.start` 均通过 NICE 响应返回“任务是否被接受”及分配的 Task ID，而不是等待整个计算或 DMA 传输完成。
 
 | 位 | 名称 | 含义 |
 |---|---|---|
 | `[0]` | `ACCEPTED` | 1：任务已接受；0：任务未接受 |
 | `[7:1]` | `REJECT_REASON` | 0：无错误；其他值表示配置无效、忙、资源不足等 |
-| `[31:8]` | Reserved | 写 0，读回 0 |
+| `[15:8]` | `TASK_ID` | 接受时返回分配的 Task ID；拒绝时为 0 |
+| `[31:16]` | Reserved | 读 0 |
 
 **重要语义：**`ACCEPTED=1` 只代表 NPU 已接受任务并保存任务上下文，不代表 MAC 已经完成，也不代表 OFM 已经写回系统内存。`NPU_SUBMIT_RESULT` 在 RV64 下零扩展到 XLEN。
 
-### 5.7 NICE 响应方式
+### 5.9 NICE 响应方式
 
 | 指令类型 | NICE 响应 | 原因 |
 |---|---|---|
 | `nx.npu.config` | One-Cycle Response with data | 需要立即返回配置有效/无效 |
-| `nx.npu.read` / `nx.npu.status` | One-Cycle Response with data | 寄存器读取 |
-| `nx.npu.conv2d` 等算子指令 | One-Cycle Response with data | 立即返回任务接受/拒绝结果，NPU 计算在后台运行 |
-| `nx.npu.dma` | One-Cycle Response with data | 立即返回 DMA 任务接受/拒绝结果 |
+| `nx.npu.read` / `nx.npu.read` | One-Cycle Response with data | 寄存器读取 |
+| `nx.npu.start` / `nx.npu.dma.start` | One-Cycle Response with data | 立即返回任务接受/拒绝结果及 Task ID；后台执行继续运行 |
+
 | 长时间 NPU 计算完成 | 不通过 NICE Multi-Cycle Response 返回 | 通过独立 NPU IRQ 和状态寄存器通知 |
 
 `[Spec]` NICE 的 One-Cycle Response Error 会触发 Illegal Instruction Exception；NICE 文档中的 Multi-Cycle Response Error 场景会阻止结果写回，并在相应内存访问错误场景下触发 Load Access Fault（Exception Code 5，`mdcause=3`）。因此，普通配置无效和 NPU 异步执行错误不应滥用 NICE response error。异步任务失败应通过 NPU 中断上报。
@@ -451,7 +630,7 @@ nx.npu.dma rd
 | `0x0900–0x093C` | IFM2 配置 | 第二输入张量、Broadcast 和 Scalar |
 | `0x0A00–0x0AE4` | IFM / OFM / Weight / Scale / DMA0 地址与 Stride | 40-bit 地址拆分为 LO/HI |
 | `0x0B00–0x0B58` | IFM2 地址、Weight1、Scale1 | 双输入/多 Core 参考字段；是否实现由新 NPU 资源决定 |
-| `0x0C00–0x0C1C` | NX NPU 扩展状态/中断寄存器 | 新增的 NPU 状态、错误和 IRQ 定义 |
+| `0x0C00–0x0C24` | NX NPU 扩展状态/中断/任务寄存器 | 新增的 NPU 状态、IRQ、TASK_STATUS 和 TASK_ERROR 定义 |
 
 以上 Register ID 采用参考 U65 的 APB byte offset 数值作为 ID 编号；它们在 NX ISA 中只是 16-bit 索引，不代表 NX NPU 必须实现相同 APB 总线。
 
@@ -468,15 +647,17 @@ nx.npu.dma rd
 | `0x0C00` | `NPU_EXEC_STATUS` | RO | `[15:0]` | 当前执行阶段和配置状态 |
 | `0x0C04` | `NPU_INT_ENABLE` | RW | `[5:0]` | 中断使能掩码 |
 | `0x0C08` | `NPU_INT_STATUS` | RW1C | `[5:0]` | Sticky interrupt status；写 1 清除对应位 |
-| `0x0C0C` | `NPU_ERROR_CODE` | RO | `[7:0]` | 最近一次任务错误码 |
-| `0x0C10` | `NPU_ERROR_INFO` | RO | `[31:0]` | 错误附加信息，例如错误通道或错误阶段 |
-| `0x0C14` | `NPU_ERROR_ADDR_LO` | RO | `[31:0]` | 最近一次 DMA 错误地址低 32 bit |
-| `0x0C18` | `NPU_ERROR_ADDR_HI` | RO | `[7:0]` | 最近一次 DMA 错误地址高 8 bit（按 U65 40-bit 地址模型；新 NPU 地址宽度冻结后确认） |
+| `0x0C0C` | `NPU_ERROR_CODE` | Reserved | — | 每任务错误码由独立的 `TASK_ERROR` 寄存器保存 |
+| `0x0C10` | `NPU_ERROR_INFO` | Reserved | — | 暂不定义全局错误附加信息寄存器 |
+| `0x0C14` | `NPU_ERROR_ADDR_LO` | Reserved | — | 暂不定义全局错误地址寄存器 |
+| `0x0C18` | `NPU_ERROR_ADDR_HI` | Reserved | — | 暂不定义全局错误地址寄存器 |
 | `0x0C1C` | `NPU_VERSION` | RO | `[31:0]` | NX NPU ISA/RTL 版本标识 |
+| `0x0C20` | `TASK_STATUS` | RW1C-field | `[5:0]` | 两个 Task Slot 的 3-bit STATE；终态 Slot 字段级 W1C 清除时同步清除对应 TASK_ERROR 字段 |
+| `0x0C24` | `TASK_ERROR` | HW-W / SW-RO | `[7:0]` | 两个 Task Slot 的 4-bit 错误码字段；由 TASK_STATUS 对应 Slot 清除时同步清零 |
 
 `NPU_ID` 建议沿用 U65 `id_t` 的 32-bit 字段组织：`[31:28] arch_major_rev`、`[27:20] arch_minor_rev`、`[19:16] arch_patch_rev`、`[15:12] product_major`、`[11:8] version_major`、`[7:4] version_minor`、`[3:0] version_status`。具体 NX 产品编号由项目版本管理定义。
 
-`NPU_STATUS` 的字段位置参考 U65 `status_word_t`，对不再适用的命令流状态位做语义替换；不是 bit-for-bit 的 U65 软件兼容承诺。U65 `BASE_CMD` 中的 IRQ clear 由 `NPU_INT_STATUS` 的 W1C 语义替代；启动任务由 `nx.npu.conv2d` 等指令替代；Stop/Power/Clock 控制不在 v0.1 指令集内定义。`IRQ_RAISED`、`OP_DONE` 和 `OP_ERROR` 建议分别反映当前 IRQ Pending、`NPU_INT_STATUS.OP_DONE` 和 `NPU_INT_STATUS.OP_ERROR`；相应 Sticky 位清除后，摘要位同步清除。`NPU_STATUS.STATE` 在复位后为 0；`NPU_EXEC_STATUS.READY` 在复位完成且无任务占用时为 1。
+`NPU_STATUS` 的字段位置参考 U65 `status_word_t`，对不再适用的命令流状态位做语义替换；不是 bit-for-bit 的 U65 软件兼容承诺。它只提供全局摘要，不用于标识某一条任务。U65 `BASE_CMD` 中的 IRQ clear 由 `NPU_INT_STATUS` 的 W1C 语义替代；启动任务由 `nx.npu.start` 等指令替代；Stop/Power/Clock 控制不在 v0.1 指令集内定义。`IRQ_RAISED`、`OP_DONE` 和 `OP_ERROR` 建议分别反映当前 IRQ Pending、`NPU_INT_STATUS.OP_DONE` 和 `NPU_INT_STATUS.OP_ERROR`；相应 Sticky 位清除后，摘要位同步清除。`NPU_STATUS.STATE` 在复位后为 0；`NPU_EXEC_STATUS.READY` 在复位完成且无任务占用时为 1。
 
 #### 6.3.1 `NPU_STATUS`
 
@@ -486,8 +667,8 @@ nx.npu.dma rd
 | 1 | `IRQ_RAISED` | 有中断事件处于挂起状态 |
 | 2 | `BUS_STATUS` | 最近一次或当前存在 DMA 总线错误 |
 | 3 | `RESET_STATUS` | NPU reset 状态摘要 |
-| 4 | `OP_ERROR` | 最近任务发生执行错误；替代 U65 command parse error 的用途 |
-| 5 | `OP_DONE` | 最近任务成功完成；替代 U65 command end reached 的用途 |
+| 4 | `OP_ERROR` | 至少一个任务发生执行错误（全局摘要）；替代 U65 command parse error 的用途 |
+| 5 | `OP_DONE` | 至少一个任务成功完成（全局摘要）；替代 U65 command end reached 的用途 |
 | 6 | `PMU_IRQ_RAISED` | 性能监控中断挂起 |
 | 7 | `WD_FAULT` | Weight Decoder 错误 |
 | 8 | `ECC_FAULT` | NPU 内部 SRAM/数据路径 ECC 错误 |
@@ -500,13 +681,13 @@ nx.npu.dma rd
 
 | Bit | 字段 | 含义 |
 |---:|---|---|
-| 0 | `READY` | NPU 可以接受新的算子任务 |
+| 0 | `READY` | NPU 当前提交资源允许接受相应类型的新任务；Compute/DMA Queue 可分别反压 |
 | 1 | `DMA_BUSY` | 显式 M2M DMA 正在执行 |
 | 2 | `COMPUTE_BUSY` | MAC/Pool/Elementwise 等计算阶段正在执行 |
 | 3 | `OUTPUT_DRAINING` | 计算已结束，但 AO/OFM 输出或写响应尚未完成 |
 | 4 | `CFG_VALID` | 当前待提交配置上下文通过最近一次完整校验 |
 | 5 | `BAD_REG_ACCESS` | 最近发生非法 Register ID 或非法读写访问 |
-| `[15:8]` | `ACTIVE_OP` | 当前任务类型编码：`0` Idle；`1` Conv2D；`2` Depthwise；`3` Pool；`4` Elementwise；`5` M2M DMA；`6–255` Reserved |
+| `[15:8]` | `ACTIVE_OP` | 当前被选中的活动计算操作类型；DMA 活动状态由 `DMA_BUSY` 单独表示 |
 | `[31:16]` | Reserved | 读 0；若后续实现任务队列，可定义 Pending Count |
 
 #### 6.3.3 `NPU_INT_STATUS` / `NPU_INT_ENABLE`
@@ -522,12 +703,13 @@ nx.npu.dma rd
 | `[31:6]` | Reserved | 读 0，写入忽略 |
 
 - `NPU_INT_ENABLE` 对应位为 1 时，该事件允许驱动 NPU IRQ。
-- `NPU_INT_STATUS` 是 Sticky 状态；事件发生后置 1，直到软件写 1 清除。
+- `NPU_INT_STATUS` 是 Sticky 事件汇总；事件发生后置 1，直到软件写 1 清除。它不代替每任务状态记录，也不携带唯一 Task ID。
 - 如果多个事件同时发生，应保留全部挂起位，不能只记录最后一个事件。
-- `OP_DONE` 和 `OP_ERROR` 表示任务终态；一次任务不应同时报告成功和失败。
-- `NPU_ERROR_CODE/INFO/ADDR` 保存最近一次错误详情；若允许多个任务并行，需扩展为 completion/error queue 或每任务状态记录。
+- 每任务的 STATE 保存在 `TASK_STATUS`，错误码保存在 `TASK_ERROR`；IRQ W1C 仅清除全局事件汇总，不清除 Task Slot。
+- `OP_DONE` 和 `OP_ERROR` 是全局 Sticky 事件摘要；不能据此判断是哪一个 Task 完成或失败。具体任务结果通过 `nx.npu.read` 分别读取 `TASK_STATUS` 和 `TASK_ERROR`，再按 Task ID 选择对应字段。
+- 每个任务的状态和 4-bit 错误码统一保存在 `TASK_STATUS` 的对应 Task Slot 中；不依赖单一全局错误码寄存器来区分并行任务。
 
-**不定义 ACK 指令。** ISR 读取中断状态和错误详情后，通过 `nx.npu.config` 向 `NPU_INT_STATUS` 写入 W1C 掩码即可清除中断挂起位。该操作是清除 Sticky 状态，不是任务 ACK，也不参与 NPU 任务执行握手。
+ISR 读取 `NPU_INT_STATUS` 和 `TASK_STATUS`，根据完成事件及 Task ID 处理对应 Slot。随后通过 `nx.npu.config` 向 `NPU_INT_STATUS` 写入 W1C 掩码清除中断汇总；任务终态由 `TASK_STATUS` 的 Slot 级 W1C 操作清除，并由硬件同步清除 `TASK_ERROR` 中对应字段。
 
 ### 6.4 Base Pointer 与 Region 配置
 
@@ -698,6 +880,97 @@ Accumulator 格式不是只由输入数据位宽决定。它还必须满足乘�
 
 `ACTIVATION_MIN/MAX` 是 AO 输出处理使用的限幅参数，不应与输入 Padding 或 Zero Point 混淆。
 
+#### 6.7.1 ACTIVATION_MIN / ACTIVATION_MAX 的配置语义
+
+本设计建议将 `ACTIVATION_MIN` 和 `ACTIVATION_MAX` 定义为 **OFM 量化域中的整数阈值（quantized output-domain thresholds）**，而不是浮点实数阈值。两个寄存器通过 `nx.npu.config` 写入；执行任务时，AO 使用配置值对输出进行限幅。
+
+| 寄存器 | Register ID | 建议有效位 | 软件写入内容 | 作用 |
+|---|---:|---:|---|---|
+| `ACTIVATION_MIN` | `0x0898` | `[15:0]` | OFM 量化域下限 | 输出不得低于该值 |
+| `ACTIVATION_MAX` | `0x089C` | `[15:0]` | OFM 量化域上限 | 输出不得高于该值 |
+
+阈值的解释由 `OFM_PRECISION` 决定：
+- OFM 为有符号 INT8/INT16 时，阈值按对应有符号整数解释，并检查是否落在该格式可表示范围内。
+- OFM 为无符号 UINT8 时，阈值按无符号整数解释。
+- 当前寄存器字段为 16 bit；若 OFM 精度小于 16 bit，写入值必须在配置校验时检查范围，不能静默截断。
+- `ACTIVATION_MIN` 必须小于或等于 `ACTIVATION_MAX`；否则 `nx.npu.config` 对应配置应返回无效，不能启动任务。
+- 当激活模式不使用 Clip Range 时，MIN/MAX 不参与输出变换；软件仍应写入确定值，避免沿用前一任务的旧配置。
+
+AO 的限幅操作可表示为：
+
+\[
+q_{out}=\min(ACTIVATION\_MAX,\max(ACTIVATION\_MIN,q_{in}))
+\]
+
+其中 `q_in` 是进入 Activation/Clip 阶段的 OFM 量化域整数值，`q_out` 是限幅后的输出整数值。该表达式描述阈值比较/选择语义，不规定 AO 内部量化、舍入和饱和电路的具体流水级。
+
+**量化阈值的计算**
+
+若模型给出的激活范围是实数域 `[x_min, x_max]`，OFM 量化参数为 Scale `S` 和 Zero Point `Z`，则对应整数阈值为：
+
+\[
+q_{min}=\operatorname{round}(x_{min}/S)+Z
+\]
+
+\[
+q_{max}=\operatorname{round}(x_{max}/S)+Z
+\]
+
+计算结果还必须按照 OFM 数据类型的可表示范围进行检查/裁剪。量化公式中的 `S`、`Z` 必须与该 OFM Tensor 的量化参数一致。
+
+**示例：INT8 ReLU6**
+
+假设：
+- OFM 类型为 INT8；
+- Scale `S = 0.1`；
+- Zero Point `Z = -5`；
+- ReLU6 的实数输出范围为 `[0, 6]`。
+
+则：
+
+\[
+q_{min}=\operatorname{round}(0/0.1)-5=-5
+\]
+
+\[
+q_{max}=\operatorname{round}(6/0.1)-5=55
+\]
+
+因此软件配置：
+- `ACTIVATION` 选择 ReLU6 对应模式；
+- `ACTIVATION_MIN = -5`；
+- `ACTIVATION_MAX = 55`。
+
+AO 对量化域输出执行：
+
+\[
+q_{out}=\min(55,\max(-5,q_{in}))
+\]
+
+注意：`ACTIVATION_MIN/MAX` 保存的是量化整数阈值，不是实数 `0` 和 `6`。上例中的 ReLU6 Activation Function 编码仅作为本设计逻辑示例；最终编码必须与新 NPU 的 `ACTIVATION` 字段定义一致，不能直接将 U65 参考 RTL 的枚举视为新 NPU 已冻结的编码。
+
+**典型配置示例**
+
+以下示例使用 `nx.npu.config rd, rs1, rs2`，其中 `rs1` 为 Register ID，`rs2` 为 32-bit 配置值。立即数装载及符号扩展需由目标 RISC-V 汇编器/ABI 处理：
+
+```asm
+# 示例：配置 INT8 ReLU6，S=0.1，Z=-5
+li          t0, 0x0894          # ACTIVATION
+li          t1, NX_ACT_RELU6    # 新 NPU 定义的 ReLU6 编码
+nx.npu.config t2, t0, t1
+
+li          t0, 0x0898          # ACTIVATION_MIN
+li          t1, -5              # signed quantized threshold
+nx.npu.config t2, t0, t1
+
+li          t0, 0x089C          # ACTIVATION_MAX
+li          t1, 55
+nx.npu.config t2, t0, t1
+```
+
+`NX_ACT_RELU6` 是示意性符号常量，需在新 NPU Activation 编码冻结后定义。`ACTIVATION_MIN/MAX` 的 16-bit 有符号/无符号解释、越界处理和 `ACTIVATION` 中 Clip Range 字段的最终 RTL 对应关系，列为 RTL/软件接口联调时必须验证的项目。
+
+
 ### 6.8 IFM2 配置寄存器
 
 IFM2 用于 Elementwise 等需要第二输入张量或 Broadcast/Scalar 输入的操作。
@@ -774,7 +1047,7 @@ IFM 地址寄存器沿用 U65 40-bit offset 组织。每个地址由 LO/HI 两�
 | `0x0AD8` / `0x0ADC` | `DMA0_SKIP0_LO/HI` | 40 bit | 第一维跳过字节数/步进参数 |
 | `0x0AE0` / `0x0AE4` | `DMA0_SKIP1_LO/HI` | 40 bit | 第二维跳过字节数/步进参数 |
 
-`nx.npu.dma` 提交上述描述符。U65 参考 RTL 的 Region 字段布局如下：
+`nx.npu.dma.start` 提交上述显式 M2M DMA 描述符。U65 参考 RTL 的 Region 字段布局如下：
 
 | 寄存器 | Bit | 字段 | 含义 |
 |---|---:|---|---|
@@ -831,9 +1104,9 @@ U65 参考分析中，IB/AB/OB 的物理 Bank、逻辑 Bank 和地址布局具�
 ### 7.3 自动 DMA 与显式 DMA 的区别
 
 - **算子相关 DMA：**Conv2D/Depthwise/Pool 执行时，NPU 控制器依据 IFM、Weight、Scale 和 OFM 配置自动发起相应数据流。
-- **显式 M2M DMA：**软件配置 DMA0 描述符后，执行 `nx.npu.dma`，要求 NPU 搬运软件指定的数据区域。
+- **显式 M2M DMA：**软件配置 DMA0 描述符后，执行 `nx.npu.dma.start`，要求 NPU 搬运软件指定的数据区域。
 
-`nx.npu.conv2d` 不应要求 CPU 逐个发出 IFM DMA、Weight DMA、Bias DMA 和 OFM DMA 指令；否则会把内部数据调度职责重新推回 CPU，削弱 NPU 自动调度的价值。
+`nx.npu.start` 不应要求 CPU 逐个发出 IFM DMA、Weight DMA、Bias DMA 和 OFM DMA 指令；否则会把内部数据调度职责重新推回 CPU，削弱 NPU 自动调度的价值。
 
 ## 8. 控制流程与时序关系
 
@@ -842,20 +1115,20 @@ U65 参考分析中，IB/AB/OB 的物理 Bank、逻辑 Bank 和地址布局具�
 1. CPU 写入 Base Pointer 和 Region 配置。
 2. CPU 写入 IFM/OFM/Kernel/Weight/Scale/Accumulator/Activation 等任务配置。
 3. 每次 `nx.npu.config` 都返回该寄存器写入是否有效。
-4. CPU 发出 `nx.npu.conv2d` 等算子指令。
-5. NPU 对完整上下文进行校验；若无效或资源不可用，立即返回 `ACCEPTED=0` 和拒绝原因。
+4. CPU 发出 `nx.npu.start` 提交计算任务，或发出 `nx.npu.dma.start rd` 提交显式 DMA 任务。
+5. NPU 对完整上下文进行校验；若无效或对应提交队列无空间，按 NICE 请求反压/响应规则等待或返回拒绝；接受后分配 Task ID 并返回 `ACCEPTED=1`。
 6. 若校验成功，NPU 复制当前配置为任务上下文快照，返回 `ACCEPTED=1`。
 7. NPU 在后台执行 DMA、MAC、Accumulator、AO 和输出写回。
-8. 成功时设置 `OP_DONE`；失败时设置相应 Error 和 IRQ Status。
+8. 成功时将对应 `TASKx_STATE` 置为 `COMPLETED`；失败时置为 `ERROR` 并写入同一 Slot 的 4-bit `TASKx_ERROR`；同时更新 IRQ Sticky 汇总位。
 9. 若对应中断使能，NPU IRQ 通知 CPU。
-10. CPU ISR 读取 `NPU_STATUS`、`NPU_INT_STATUS` 和错误寄存器，完成软件处理后通过 W1C 清除中断挂起位。
+10. CPU ISR 使用 `nx.npu.read` 读取 `NPU_INT_STATUS` 和 `TASK_STATUS`，根据 Task ID 解析对应 Slot；处理完成后分别 W1C 清除 IRQ 汇总位和对应终态 Slot。
 
 ### 8.2 控制流程图
 
 ```mermaid
 flowchart TD
     S["CPU writes config registers"]
-    C["nx.npu.conv2d / pool / elementwise"]
+    C["nx.npu.start (compute) / nx.npu.dma"]
     V{"Context valid and resource ready?"}
     R["Return ACCEPTED=0"]
     Q["Snapshot task context"]
@@ -887,7 +1160,7 @@ flowchart TD
 **节点说明**
 
 - `CPU writes config registers`：CPU 使用 `nx.npu.config` 设置待提交任务上下文。
-- `nx.npu.conv2d / pool / elementwise`：CPU 发出的算子提交指令。
+- `nx.npu.start (compute) / nx.npu.dma`：分别提交计算任务和独立 DMA 任务；两类任务使用独立提交入口。
 - `Context valid and resource ready?`：检查算子必需寄存器、精度组合、地址范围、内部 Buffer 容量和执行资源。
 - `Return ACCEPTED=0`：任务没有被接受，CPU 根据 `REJECT_REASON` 修正配置。
 - `Snapshot task context`：把当前配置复制到独立任务上下文，避免之后写配置寄存器改变当前任务。
@@ -895,22 +1168,22 @@ flowchart TD
 - `Any execution error?`：检查 DMA、MAC、AO 或其他执行阶段是否报告错误。
 - `All required stages complete?`：在无错误前提下，检查本任务所有必需阶段是否完成；若未完成则继续执行。
 - `Set OP_DONE`：设置任务成功完成的 Sticky 状态。
-- `Set OP_ERROR / DMA error`：记录执行错误和错误来源。
+- `Set OP_ERROR / DMA error`：在对应 Task Record 中记录错误码和错误来源。
 - `Assert NPU IRQ if enabled`：根据中断使能位向 SoC 发出 IRQ。
 - `CPU ISR reads status and error`：CPU 读取状态、中断原因和错误地址等信息。
-- `CPU clears W1C interrupt bits`：CPU 写 1 清除已处理的中断状态位。
+- `CPU clears W1C interrupt bits`：CPU 写 1 清除已处理的 IRQ Sticky 汇总位；Task Record 仍保留，直至显式释放。
 
 **边 / 方向说明**
 
-1. `CPU writes config registers → nx.npu.conv2d`：配置完成后 CPU 发出执行指令；这是软件控制顺序。
-2. `nx.npu.conv2d → Context valid`：执行指令触发完整上下文校验。
+1. `CPU writes config registers → nx.npu.conv2d`：配置完成后 CPU 发出对应计算或 DMA 提交指令；这是软件控制顺序。
+2. `nx.npu.conv2d → Context valid`：提交指令触发相应计算/DMA 描述符校验。
 3. `Context valid → Return ACCEPTED=0`：校验失败或资源不足，立即拒绝任务，不启动计算。
 4. `Context valid → Snapshot task context`：校验成功后保存任务参数快照。
 5. `Snapshot task context → Run DMA / compute / AO`：任务控制器消费快照并启动各执行阶段。
 6. `Run DMA / compute / AO → Any execution error?`：执行阶段通过 done/error 状态反馈任务控制器。
 7. `Any execution error? → Set OP_ERROR / DMA error`：任一必需阶段失败，记录对应错误状态。
 8. `Any execution error? → All required stages complete?`：没有错误时继续检查是否全部阶段完成。
-9. `All required stages complete? → Set OP_DONE`：全部必需阶段完成且无错误，设置成功完成状态。
+9. `All required stages complete? → Set OP_DONE`：全部必需阶段完成且无错误，在对应 Task Record 中设置成功终态。
 10. `All required stages complete? → Run DMA / compute / AO`：还有阶段未完成时继续执行，不报告任务完成。
 11. `OP_DONE / OP_ERROR → Assert NPU IRQ`：中断逻辑根据 `NPU_INT_ENABLE` 产生中断请求。
 12. `Assert NPU IRQ → CPU ISR`：SoC 中断控制器将中断通知 CPU。
@@ -920,16 +1193,87 @@ flowchart TD
 
 该图表示逻辑控制顺序，不是周期级时序图。任务完成条件建议包含所有必需输出写回事务的完成响应；MAC 计算完成、AO 输出完成和外部 DMA 写响应完成是不同事件，不能混成同一个硬件 done。
 
-### 8.3 配置、接受和完成是三个不同事件
+### 8.3 多任务状态管理与生命周期
+
+Compute 和 DMA 可以独立提交并并行执行。每次提交被接受时，硬件分配唯一的活动 Task ID，并创建对应 Task Record。Task ID 将提交响应与后台执行、完成事件和错误详情关联起来。
+
+```mermaid
+flowchart TD
+    A["nx.npu.start / nx.npu.dma"]
+    B{"对应 Queue 有空间？"}
+    C["NICE 请求等待 / backpressure"]
+    D["分配 Task ID"]
+    E["Task Record: QUEUED"]
+    F["Task Record: RUNNING"]
+    G{"执行结果"}
+    H["TASKx_STATE=COMPLETED"]
+    I["TASKx_STATE=ERROR + TASKx_ERROR"]
+    J["IRQ event + Task ID"]
+    K["CPU 用 nx.npu.read 读取 TASK_STATUS / TASK_ERROR"]
+    L["W1C 清 IRQ 汇总位"]
+    M["W1C 清除终态 Slot 和对应 ERROR"]
+    A --> B
+    B -->|"No"| C
+    C --> B
+    B -->|"Yes"| D
+    D --> E
+    E --> F
+    F --> G
+    G -->|"Success"| H
+    G -->|"Failure"| I
+    H --> J
+    I --> J
+    J --> K
+    K --> L
+    L --> M
+```
+
+**节点说明**
+
+- `nx.npu.start / nx.npu.dma`：CPU 分别提交计算任务和显式 DMA 任务。
+- `对应 Queue 有空间？`：分别检查 Compute Queue 或 DMA Queue 的可接受能力。
+- `NICE 请求等待 / backpressure`：队列满时按 NICE 请求保持和反压协议等待，不将队列满误报为异步执行失败。
+- `分配 Task ID`：任务正式接受时分配 ID，并将 ID 放入提交响应。
+- `Task Record: QUEUED`：任务已接受但尚未获得执行资源。
+- `Task Record: RUNNING`：任务正在使用对应执行资源。
+- `TASKx_STATE=COMPLETED`：任务成功终态。
+- `TASKx_STATE=ERROR`：任务失败终态，`TASKx_ERROR` 保存 4-bit 错误码。
+- `IRQ event + Task ID`：完成事件记录携带 Task ID，确保并发完成时可关联到正确任务。
+- `CPU 用 nx.npu.read 读取 TASK_STATUS`：CPU 读取状态寄存器，并根据 Task ID 选择对应 Task Slot；读取不改变状态。
+- `W1C 清 IRQ 汇总位`：清除全局中断汇总，不清除 Task Record。
+- `W1C 清除终态 Slot 和对应 ERROR`：软件清除某个终态 Slot，硬件同步清除该 Slot 的错误码并释放 Slot。
+
+**边 / 方向说明**
+
+1. 提交指令 → 对应 Queue 检查：传递 Compute Selector 或 DMA 控制参数及已配置的任务描述符。
+2. Queue 满 → NICE 请求等待：反压提交请求；请求字段必须保持稳定，直到 NICE 握手完成。
+3. Queue 有空间 → 分配 Task ID：硬件接受任务并分配 ID。
+4. 分配 Task ID → QUEUED：建立 Task Record，状态初始化为有效、未完成。
+5. QUEUED → RUNNING：调度器为任务分配执行资源。
+6. RUNNING → 成功终态：所有必需阶段（包括输出写响应）完成后置 `TASKx_STATE=COMPLETED`，`TASKx_ERROR=0`。
+7. RUNNING → 失败终态：执行错误发生并完成必要的安全停止/排空后将 `TASKx_STATE` 置为 ERROR，并保存 `TASKx_ERROR`。
+8. 成功/失败终态 → IRQ event：向完成事件记录写入 Task ID，并按使能配置触发 IRQ。
+9. IRQ event → CPU 查询：CPU 使用 Task ID 读取对应状态和错误详情。
+10. CPU 查询 → W1C：CPU 清除已处理的 IRQ 汇总位；不影响 Task Record。
+11. W1C → Task Slot W1C：软件确认处理完毕后，对应终态 Slot 通过字段级 W1C 清除并自动回到 NONE。
+
+**边界与限制**
+
+- 图示是逻辑任务生命周期，不代表已冻结的硬件队列深度或精确周期。
+- 完成事件必须有可关联的 Task ID。若只保留单个全局 OP_DONE/OP_ERROR 位，多个任务并行完成时无法可靠区分具体任务。
+- 若多个任务可能在 CPU 处理前完成，硬件需要完成事件队列或等价的多事件保持机制；单个 IRQ 电平可以汇总多个事件，但不能丢失 Task ID。
+- 当前 Task ID 仅标识两个 Task Slot（0/1）；完成事件的保持和重复事件处理仍需通过 RTL 验证。
+
+### 8.4 配置、接受和完成是三个不同事件
 
 | 事件 | 发生位置 | CPU 获得的反馈 | 是否表示计算完成 |
 |---|---|---|---|
 | Config Accepted | 配置寄存器写入时 | `nx.npu.config` 的 `CFG_VALID=1` | 否 |
-| Task Accepted | 算子执行指令时 | `nx.npu.conv2d` 的 `ACCEPTED=1` | 否 |
-| Task Completed | NPU 所有必需执行阶段完成后 | `OP_DONE` 状态和 IRQ | 是 |
-| Task Failed | NPU 检测到执行/总线错误后 | Error Status 和 IRQ | 失败终态 |
+| Task Accepted | `nx.npu.start` 或 `nx.npu.dma.start` 时 | `ACCEPTED=1` 和 Task ID | 否 |
+| Task Completed | NPU 所有必需执行阶段完成后 | `TASKx_STATE=COMPLETED` 和 IRQ | 是 |
+| Task Failed | NPU 检测到执行/总线错误后 | `TASKx_STATE=ERROR`、`TASKx_ERROR` 和 IRQ | 失败终态 |
 
-**不需要 ACK 指令的原因：**NPU 的执行状态由硬件状态寄存器和 Sticky 中断状态维护。CPU 只需读取状态并清除中断挂起位，不需要发送一条 ACK 指令让 NPU 知道 CPU 已经看到了完成事件。
+**任务完成通知机制：**NPU 通过每任务 Task Record 保存执行状态和错误详情，并通过完成事件及 IRQ 通知 CPU。CPU 使用 `nx.npu.read` 分别读取 `TASK_STATUS` 和 `TASK_ERROR` 获取任务状态和错误码；处理完成后 W1C 清除 IRQ 汇总位，并对对应终态 Slot 执行字段级 W1C，使状态回到 NONE、错误码同步清零。
 
 ## 9. 具体案例 / 完整执行示例
 
@@ -1068,16 +1412,18 @@ nx.npu.config t2, t0, t1
 li      t0, 0x0890              # ACC_FORMAT = I32
 li      t1, 0
 nx.npu.config t2, t0, t1
-li      t0, 0x0894              # ACTIVATION = NONE, clip mode selected separately
+li      t0, 0x0894              # ACTIVATION = NONE for this baseline example
 li      t1, 0
 nx.npu.config t2, t0, t1
+# For a fused Conv2D + ReLU6 task, configure ACTIVATION_MIN/MAX
+# using the OFM quantization Scale and Zero Point as specified in 6.7.1.
 
 # 6. 配置 Weight / Scale / OFM Region 和地址
 # 具体 Weight/Scale 流长度、Scale、Shift 和压缩格式由编译器提供。
 # 这里省略重复的 BASEP1..3、Weight、Scale、OFM 地址寄存器写入。
 
 # 7. 提交 Conv2D 任务
-nx.npu.conv2d t2
+li      t0, NX_NPU_OP_CONV2Dnnx.npu.start t2, t0
 # t2[0] == 1 表示任务被接受；不代表计算已经完成。
 ```
 
@@ -1099,7 +1445,7 @@ li      t1, 0x00000003          # 示例：清 OP_DONE 和 OP_ERROR
 nx.npu.config t2, t0, t1
 ```
 
-这里没有 ACK 指令。CPU 通过读取状态获取完成/错误信息，再使用普通配置写操作清除 W1C 中断位。
+CPU 根据完成事件取得 Task ID，通过 `nx.npu.read` 读取 `TASK_STATUS` 和 `TASK_ERROR` 并解析对应 Slot 的 STATE/ERROR；随后分别 W1C 清除 IRQ 汇总位和该终态 Slot。
 
 ## 10. 约束、边界条件与异常情况
 
@@ -1121,6 +1467,9 @@ nx.npu.config t2, t0, t1
 | 写入只读寄存器 | 不允许通过 `nx.npu.config` 修改 RO 字段 | `CFG_VALID=0` |
 | Reserved bit 非零 | 保留位必须写 0 | `CFG_VALID=0` 或按寄存器规则屏蔽；本规范建议拒绝 |
 | 非法 Precision/Activation/Accumulator 枚举 | 只允许定义的枚举值 | `CFG_VALID=0` |
+| `ACTIVATION_MIN > ACTIVATION_MAX` | 下限不得大于上限 | `CFG_VALID=0` |
+| Activation threshold 超出 OFM 可表示范围 | 按 `OFM_PRECISION` 检查 signed/unsigned 范围，不得静默截断 | `CFG_VALID=0` |
+| Activation threshold 与 OFM 量化参数不匹配 | MIN/MAX 必须由该 OFM 的 Scale/Zero Point 计算 | 配置/模型校验失败 |
 | 40-bit 地址高位越界 | 高位必须满足 DMA 地址宽度 | 配置拒绝 |
 | Region 编号越界 | Region ID 必须在实现范围内 | 配置拒绝 |
 | 内部 SRAM 地址越界 | `AB_START`、`IFM_IB_END`、`IFM2_IB_START` 必须符合 SRAM 规划 | 完整上下文校验失败 |
@@ -1132,15 +1481,13 @@ nx.npu.config t2, t0, t1
 1. `CFG_VALID=1` 只说明当前单个寄存器写入有效，不代表完整算子配置已经有效。
 2. `ACCEPTED=1` 只表示任务已接受并保存上下文快照，不代表 DMA 或 MAC 已完成。
 3. NPU 不得在任务仍使用某个配置上下文时，让后续配置写入改变已提交任务的参数。
-4. 如果实现只有一个活动任务槽，任务执行期间再次提交算子必须返回 `BUSY`；若实现多任务队列，必须定义队列深度、上下文快照和完成事件关联方式。
+4. Compute 与 DMA 提交队列分别管理反压；一个队列满不应无条件阻塞另一个队列。任务被接受时必须分配 Task ID，并在 Task Record 中保存状态和错误详情。
 5. 任务成功完成建议以所有必需计算、AO 后处理和输出写响应完成为准，而不是仅以 MAC 最后一个结果产生为准。
-6. 发生 DMA 或计算错误时，NPU 应记录错误原因，并在安全停止/排空必要事务后产生错误中断；具体错误恢复策略由新 RTL 定义。
+6. 发生 DMA 或计算错误时，NPU 应在对应 Task Record 保存错误码和可用的错误详情，并在安全停止/排空必要事务后产生错误中断；具体错误恢复策略由新 RTL 定义。
+7. `TASK_STATUS` 通过 `nx.npu.read` 只读访问；终态 Slot 采用字段级 W1C 清除并同步清除对应 ERROR；IRQ 汇总寄存器独立采用 W1C。
 
-### 10.4 DMA 地址与 Cache 一致性
 
-NPU DMA Master 和 CPU Cache 是否一致，取决于 SoC 的 Cache Coherency 设计。若 NPU DMA 不是硬件一致性 Master，驱动必须在启动任务前对输入/Weight/Scale 数据执行必要的 Cache Clean，并在输出 DMA 完成后对 OFM 区域执行必要的 Cache Invalidate。`NPU_INT_STATUS.OP_DONE` 本身不自动代表 CPU Cache 已经失效。
-
-### 10.5 权限和安全
+### 10.4 权限和安全
 
 `[Spec]` NICE 请求带有 `nice_req_mmode`，用于指示 CPU 当前是 Machine Mode 还是 User Mode。NPU 访问策略尚未冻结。
 
@@ -1154,8 +1501,11 @@ NPU DMA Master 和 CPU Cache 是否一致，取决于 SoC 的 Cache Coherency �
 2. 采用 NICE + Register Configuration 方案 B。
 3. 指令统一使用 `nx.npu.` 前缀。
 4. `nx.npu.config` 负责写入一个 NPU 配置寄存器，并返回配置有效/无效。
-5. 配置和执行分离：`nx.npu.conv2d` 等算子指令负责启动任务。
-6. 不定义 ACK 指令；任务完成和失败通过 NPU IRQ 与状态寄存器反馈。
+5. 配置和执行分离：`nx.npu.start` 根据 OP_TYPE/OP_MODE 选择任务并负责提交。
+6. 任务完成和失败通过 Task Record、完成事件、错误详情和 NPU IRQ 反馈。
+7. 计算任务统一通过 `nx.npu.start rd, rs1` 提交；显式 M2M DMA 使用独立 `nx.npu.dma.start rd`。
+8. 最多支持两个 Task Slot；提交时返回 Task ID，任务状态和错误码分别保存在 `TASK_STATUS` 与 `TASK_ERROR`。
+9. Task 状态读取不清除状态；终态 Slot 通过字段级 W1C 清除并同步清除错误码；IRQ 汇总独立采用 W1C。
 7. Arm Ethos-U65 的 IFM、OFM、Kernel、Weight、Scale、Accumulator、Activation 和 DMA 寄存器组织作为优先参考。
 
 ### 11.2 基于参考 RTL 得到的设计结论
@@ -1172,9 +1522,9 @@ NPU DMA Master 和 CPU Cache 是否一致，取决于 SoC 的 Cache Coherency �
 - 需要一个 NICE 指令 Decoder 和配置寄存器写/读通路。
 - 需要完整任务配置校验器。
 - 需要在任务提交时保存配置快照。
-- 需要 NPU 状态寄存器、Sticky 中断状态和错误详情寄存器。
+- 需要全局 NPU 状态寄存器、Sticky IRQ 汇总、Task Record 表、两个 Task Slot、任务状态/错误码字段和完成事件保持机制。
 - 需要定义 DMA Region、Base Pointer、外部地址和内部 SRAM 地址之间的关系。
-- 需要在编译器/SDK 中提供 Register ID 常量、寄存器写入 API、算子提交 API 和 ISR 驱动。
+- 需要在编译器/SDK 中提供 Register ID 常量、寄存器写入 API、计算/DMA 提交 API、Task ID 查询/回收 API 和 ISR 驱动。
 
 ## 12. 尚未确认 / 待验证事项
 
@@ -1188,8 +1538,12 @@ NPU DMA Master 和 CPU Cache 是否一致，取决于 SoC 的 Cache Coherency �
 | 新 NPU 支持哪些 Precision/Accumulator 格式 | 参考 U65 支持 W8_I8/W8_I16/W8_I32 和 I32/I40/F16；新 MAC RTL 未提供 | 根据乘法器、累加器位宽和溢出策略确认 | 未开始 |
 | Pool/Elementwise 的完整模式集合 | 参考 U65 命令编码可作为候选，新硬件算子支持范围未确认 | 与算子库和 MAC/AO RTL 对齐 | 未开始 |
 | Weight/Scale 数据流格式 | 参考 U65 使用 Weight Decoder 和 BAS 参数流；新格式未定义 | 与模型编译器、Weight Decoder 和 AO 参数接口共同定义 | 未开始 |
-| 配置上下文数量和任务队列深度 | 当前文档只定义逻辑快照语义，未冻结物理队列结构 | 根据期望并发度和任务调度架构确定 | 未开始 |
-| `OP_DONE` 的最终完成点 | 需要结合新 DMA 的写响应和输出 Buffer 发布逻辑 | RTL 追踪 + 波形验证 | 未开始 |
+| Compute/DMA 队列深度及独立反压 | 尚未冻结队列资源和 NICE 请求保持实现 | 根据并发度定义队列深度，并仿真队列满/释放过程 | 未开始 |
+| Task ID 数量与分配策略 | 当前最多 2 个 Task Slot，Task ID 为 0/1 | 验证两个 Slot 的分配、释放及并发完成场景 | 未开始 |
+| 两个 Task Slot 与完成事件保持 | 最多两个任务同时完成时，IRQ 事件保持方式仍需验证 | 压力测试并发完成、IRQ 合并和软件延迟处理 | 未开始 |
+| Task Slot 复用与 IRQ 事件关联 | 尚未确定任务 ID 释放后是否需要 generation tag | 验证 Slot 清除/复用与待处理 IRQ 事件之间的竞态 | 未开始 |
+| Task Slot 字段级 W1C 清除 | 终态 STATE 字段 W1C 时同步清除对应 ERROR 并回收 Slot | 验证 QUEUED/RUNNING 不可清除、终态清除及硬件置位竞争 | 未开始 |
+| 每任务 DONE 的最终完成点 | 需要结合新 DMA 的写响应和输出 Buffer 发布逻辑 | RTL 追踪 + 波形验证 | 未开始 |
 | 错误恢复和 DMA abort 语义 | 当前只有错误上报建议，没有新 RTL 状态机 | 定义错误后排空、停止、重试和复位行为 | 未开始 |
 | CPU Cache Coherency | SoC Cache/DMA 一致性方案未提供 | 明确 coherent/non-coherent DMA 和驱动维护策略 | 未开始 |
 | M-mode/U-mode 访问策略 | 当前未定义软件安全模型 | 结合 PMP、OS 和 DMA 地址保护设计确认 | 未开始 |
@@ -1227,30 +1581,24 @@ NPU DMA Master 和 CPU Cache 是否一致，取决于 SoC 的 Cache Coherency �
 
 ---
 
-## 附录 A：错误码建议
+## 附录 A：Task Error Code
 
-以下错误码是 `[设计建议]`，新 RTL 应统一实现并在 SDK 头文件中公开。
+`TASK_ERROR` 寄存器中的 `TASK0_ERROR` 和 `TASK1_ERROR` 均为 4-bit 字段，定义如下：
 
-| Error Code | 名称 | 含义 |
+| 编码 | 名称 | 含义 |
 |---:|---|---|
-| `0x00` | `NPU_ERR_NONE` | 无错误 |
-| `0x01` | `NPU_ERR_BAD_REGISTER` | Register ID 不存在 |
-| `0x02` | `NPU_ERR_READ_ONLY` | 对只读寄存器执行写操作 |
-| `0x03` | `NPU_ERR_RESERVED_BITS` | Reserved bit 非零 |
-| `0x04` | `NPU_ERR_BAD_ENUM` | Precision/Activation/Mode 等枚举非法 |
-| `0x05` | `NPU_ERR_RANGE` | 参数超出实现范围 |
-| `0x06` | `NPU_ERR_BAD_REGION` | Region 编号无效 |
-| `0x07` | `NPU_ERR_BAD_ADDRESS` | 地址越界、对齐错误或高位无效 |
-| `0x08` | `NPU_ERR_SRAM_RANGE` | 内部 SRAM 地址或容量规划非法 |
-| `0x09` | `NPU_ERR_MISSING_CONFIG` | 缺少算子执行必需配置 |
-| `0x0A` | `NPU_ERR_CONFIG_CONFLICT` | 配置组合不兼容 |
-| `0x0B` | `NPU_ERR_BUSY` | NPU 当前不能接受新的任务 |
-| `0x0C` | `NPU_ERR_QUEUE_FULL` | 任务队列已满（若实现队列） |
-| `0x0D` | `NPU_ERR_DMA_READ` | DMA 读错误 |
-| `0x0E` | `NPU_ERR_DMA_WRITE` | DMA 写错误 |
-| `0x0F` | `NPU_ERR_ECC` | ECC 不可纠正错误 |
-| `0x10` | `NPU_ERR_INTERNAL` | NPU 内部错误 |
-| `0x11` | `NPU_ERR_ABORTED` | 任务被软件或系统终止 |
+| `0x0` | `NONE` | 无错误 |
+| `0x1` | `INVALID_CONFIG` | 任务配置非法或缺少必需配置 |
+| `0x2` | `INVALID_ADDRESS` | 外部地址或 Region 地址非法 |
+| `0x3` | `INVALID_SHAPE` | Tensor Shape 或尺寸关系非法 |
+| `0x4` | `INVALID_FORMAT` | 数据格式或精度不支持 |
+| `0x5` | `DMA_ERROR` | DMA 读写事务失败 |
+| `0x6` | `SRAM_ACCESS_ERROR` | NPU 内部 SRAM 访问错误 |
+| `0x7` | `COMPUTE_ERROR` | 计算单元执行错误 |
+| `0x8` | `RESOURCE_ERROR` | 任务执行所需资源不可用或资源冲突 |
+| `0x9` | `TIMEOUT` | 任务执行超时 |
+| `0xA` | `ABORTED` | 任务被硬件/系统终止 |
+| `0xB–0xF` | Reserved | 保留扩展 |
 
 ## 附录 B：建议的 SDK 接口形态
 
@@ -1262,20 +1610,21 @@ int nx_npu_config_write(uint16_t reg_id, uint32_t value);
 uint32_t nx_npu_config_read(uint16_t reg_id);
 
 /* Operation submission */
-int nx_npu_submit_conv2d(void);
-int nx_npu_submit_depthwise(void);
-int nx_npu_submit_pool(uint32_t mode);
-int nx_npu_submit_elementwise(uint32_t mode);
-int nx_npu_submit_dma(void);
+/* Unified task submission */
+int nx_npu_submit(uint32_t op_type, uint32_t op_mode, uint8_t *task_id);
+int nx_npu_dma_submit(uint8_t *task_id);
+uint32_t nx_npu_read_task_status(void);
+
+int nx_npu_clear_task_slot(uint8_t task_id);
 
 /* Status and interrupt */
 uint32_t nx_npu_get_status(void);
 uint32_t nx_npu_get_irq_status(void);
-uint32_t nx_npu_get_error_code(void);
+/* Read TASK_STATUS and TASK_ERROR through nx.npu.read. */
 void nx_npu_clear_irq(uint32_t w1c_mask);
 ```
 
-SDK 驱动应在 `nx_npu_submit_*()` 之前完成完整寄存器配置和 Cache 维护；提交成功后等待 IRQ 或通过状态寄存器轮询。驱动不得把 `ACCEPTED=1` 误认为任务已经完成。
+SDK 驱动应在 `nx_npu_submit()` 或 `nx_npu_dma_submit()` 之前完成 DMA 配置寄存器写入和 Cache 维护；提交成功后保存返回的 Task ID，通过 IRQ/完成事件获知任务进展，再用 `nx.npu.read` 读取 `TASK_STATUS` 和 `TASK_ERROR` 中对应 Slot 的 STATE/ERROR；处理完成后对该 Slot 执行字段级 W1C 清除。驱动不得把 `ACCEPTED=1` 误认为任务已经完成。
 
 ## 附录 C：交付前自检
 
@@ -1283,8 +1632,11 @@ SDK 驱动应在 `nx_npu_submit_*()` 之前完成完整寄存器配置和 Cache 
 - [x] 区分 NICE Spec 事实、Arm U65 RTL 事实、新 NPU 设计决策和待验证事项。
 - [x] 指令命名统一使用 `nx.npu.` 前缀。
 - [x] 配置与执行分离，`nx.npu.config` 返回配置有效/无效。
-- [x] 算子执行采用异步接受模型，执行完成/失败通过 IRQ 和状态寄存器通知。
-- [x] 未定义 ACK 指令；中断清除采用 W1C 状态寄存器写入。
+- [x] 计算任务统一使用 `nx.npu.start`；显式 DMA 使用独立 `nx.npu.dma.start`。
+- [x] 计算和显式 DMA 使用独立提交指令；DMA 参数全部来自配置寄存器，两类任务分别反压。
+- [x] 最多支持两个 Task Slot；每个 Slot 的 3-bit STATE 和 4-bit ERROR 分别保存在 TASK_STATUS 与 TASK_ERROR 两个寄存器中。
+- [x] `nx.npu.read` 读取全局/任务状态；终态 Slot 字段级 W1C 清除并同步清除 ERROR；IRQ 汇总独立 W1C。
+- [x] 中断清除采用 W1C 状态寄存器写入；任务记录通过 Task Slot W1C 显式回收。
 - [x] 区分系统物理地址、Region-relative offset 和 NPU 内部 SRAM 地址。
 - [x] 图采用纵向布局，避免过宽；每个图均提供节点、边/方向和图示边界说明。
 - [x] 给出 Conv2D 配置示例，并明确标注省略字段和示例假设。
@@ -1293,4 +1645,4 @@ SDK 驱动应在 `nx_npu_submit_*()` 之前完成完整寄存器配置和 Cache 
 - [ ] 新 NPU RTL 完成后逐项核对寄存器位宽、复位值、访问权限和执行行为。
 - [ ] 完成任务完成点、错误排空、IRQ 和 W1C 行为的 RTL 仿真及波形验证。
 
-**最终说明：**本文件是 NX NPU 自定义指令集与寄存器架构的 v0.1 设计提案。Arm U65 字段和编码只作为优先参考；新 NPU RTL 的实际能力、地址宽度、内部 SRAM 布局和算子支持范围冻结后，必须更新本规范并形成寄存器级 RTL 对照表。
+**最终说明：**本文件是 NX NPU 自定义指令集与寄存器架构的 v0.4 设计提案。Arm U65 字段和编码只作为优先参考；新 NPU RTL 的实际能力、地址宽度、内部 SRAM 布局和算子支持范围冻结后，必须更新本规范并形成寄存器级 RTL 对照表。
