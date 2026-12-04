@@ -1,8 +1,6 @@
 # 01 — System Architecture and Conv2D Dataflow
 
-> 文档类型：Ethos-U65 RTL 架构与 Conv2D 数据流分析  
-> 源码依据：本次提供的 `logical(3).tar`  
-> 源码 Release：`ETHOSU65-ML006-r0p0-00eac0`  
+> 文档类型：Ethos-U65 RTL 架构与 Conv2D 数据流分析
 > 分析方式：静态 RTL 阅读；未执行 elaboration、仿真或性能测试。  
 > 证据标记：`[RTL]` 源码直接支持；`[推断]` 由结构推导；`[示例]` 为解释机制而设定；`[待验证]` 需要配置、波形或进一步源码追踪。
 
