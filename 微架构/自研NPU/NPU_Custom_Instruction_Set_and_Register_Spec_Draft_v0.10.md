@@ -700,13 +700,13 @@ DMA 状态由硬件内部队列和 Outstanding Counter 跟踪，不向 CPU 暴�
 | ------------------- | ------------------------------------------------------ | ----------------------------------------------------- |
 | `0x0000–0x000C`     | 基础 ID / Status / Control / Reset                       | 保留 Arm U65 Base Register 的地址位置；其中未采用的控制字段标记为 Reserved |
 | `0x003C`            | Region Configuration                                   | 每个 Region 使用 2-bit 配置                                 |
-| `0x0040–0x004C`     | AXI Limit                                              | 可选的 AXI outstanding / burst / memory type 配置          |
+| ~~`0x0040–0x004C`~~ | ~~AXI Limit~~                                          | ~~可选的 AXI outstanding / burst / memory type 配置~~      |
 | `0x0080–0x00BC`     | Base Pointer                                           | `BASEP0..BASEP7`，每个 64-bit                            |
 | `0x0800–0x08D0`     | IFM / OFM / Kernel / Accumulator / Activation / M2M 配置 | 沿用 Arm U65 TSU 配置寄存器分组                                |
 | `0x0900–0x093C`     | IFM2 配置                                                | 第二输入张量、Broadcast 和 Scalar                             |
 | `0x0A00–0x0AE4`     | IFM / OFM / Weight / Scale / DMA0 地址与 Stride           | 40-bit 地址拆分为 LO/HI                                    |
 | `0x0B00–0x0B58`     | IFM2 地址、Weight1、Scale1                                 | 双输入/多 Core 参考字段；是否实现由新 NPU 资源决定                       |
-| `0x0C00–0x0C18`     | NX NPU 扩展状态/中断/错误寄存器                                   | NPU 执行状态、IRQ、全局错误码和错误信息            |
+| `0x0C00–0x0C18`     | NX NPU 扩展状态/中断/错误寄存器                                   | NPU 执行状态、IRQ、全局错误码和错误信息                               |
 
 ==🔴新NPU设计需要更新Register ID。==
 
