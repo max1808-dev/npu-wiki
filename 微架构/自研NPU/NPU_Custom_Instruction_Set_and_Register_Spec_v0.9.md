@@ -6,8 +6,8 @@
 
 | 项目       | 内容                                                                                                                                                                                      |
 | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 文档名称     | NX NPU Custom Instruction Set and Register Specification                                                                                                                                |
-| 文档版本     | v0.5                                                                                                                                                                                    |
+| 文档名称     | NPU Custom Instruction Set and Register Specification                                                                                                                                   |
+| 文档版本     | v0.9                                                                                                                                                                                    |
 | 文档状态     | 设计提案 / 待硬件接口评审                                                                                                                                                                          |
 | 保密级别     | 内部保密                                                                                                                                                                                    |
 | 分析对象     | 基于 Nuclei NICE 接口的自定义 NPU 指令集、配置寄存器和执行状态接口                                                                                                                                              |
@@ -26,6 +26,9 @@
 | v0.4 | 2026-12-04 | DMA 提交指令调整为无源操作数的 `nx.npu.dma.start rd`；删除专用全局/任务状态查询指令，统一通过 `nx.npu.read` 读取寄存器；精简 Memory Space 章节，仅保留 CPU/NPU 数据交换空间、NPU 内部相关 Buffer 划分及 Region 地址组织。 | |
 | V0.5 | 2026-12-04 | 删除 AI 冗余错误描述；统一 Compute Selector 位定义，OP_TYPE 使用 10 bit（rs1[9:0]），OP_MODE 使用 4 bit（rs1[13:10]），Reserved 为 rs1[31:14]。                                                                                                                                           |                                                                                                    |
 | v0.6 | 2026-12-04 | 参考 U65 的 Outstanding Operation、Stripe/Block 跟踪和全局故障模型，删除软件可见 Task ID、逐任务状态/错误寄存器；保留内部 Stripe/Operation Context；改为全局状态、错误来源/通道、Sticky IRQ 与内部在途计数管理。 | |
+| v0.7 | 2026-12-08 | 在不改变 v0.6 已定义指令编码的前提下，使用原 Reserved 编码 `funct7[3:0]=0x4` 新增 `nx.npu.reset`；补全显式 M2M DMA0 控制寄存器及字段语义；定义 Reset 接受、排空、清理和完成状态。 | |
+| v0.9 | 2026-12-08 | 重写第 12 章，限定为影响 ISA、寄存器、Driver/Runtime、编译器及 CPU–NPU 数据交互的软件可见参数；将纯 RTL/微架构实现参数移出本章。 | |
+| v0.8 | 2026-12-08 | 新增关键参数与待冻结项章节。 | |
 
 ## 1. 本文要解决的问题
 
@@ -111,7 +114,7 @@ NICE 是 CPU 指令级协处理接口。本文采用 NICE 作为 CPU 发起自�
 1. **配置阶段：**CPU 使用 `nx.npu.config` 将寄存器 ID 和 32-bit 配置值写入 NPU 配置寄存器组。
 2. **执行阶段：**CPU 使用统一的 `nx.npu.start rd, rs1` 提交任务；`rs1` 指定 OP_TYPE 和可选 OP_MODE，NPU 据此校验当前配置并启动对应任务。
 
-配置指令和执行指令分离。一个算子任务需要的张量地址、形状、Stride、Padding、精度、Accumulator、Activation 和量化参数，都由配置寄存器提供；`nx.npu.start` 只通过 `rs1` 选择执行类型及必要的少量操作模式参数。
+配置指令和执行指令分离。一个算子任务需要的张量地址、形状、Stride、Padding、精度、Accumulator、Activation 和量化参数，都由配置寄存器提供；`nx.npu.start` 只通过 `rs1` 选择执行类型及必要的少量操作模式参数。新增 `nx.npu.reset` 用于请求 NPU 软复位；该指令使用此前保留的指令编号，不改变已有指令编码。
 
 ### 3.4 CPU–NPU 数据交互与 NPU 内部 Memory Space
 
@@ -237,7 +240,7 @@ flowchart TD
 
 **图示边界与限制**
 
-- `NPU IRQ` 是独立的 SoC 中断输出，不是 NICE 的多周期响应信号。
+- `NPU IRQ` 是独立的 SoC 中断输出。
 - 任务上下文快照是本规范建议的隔离机制；自定义 NPU RTL 是否采用寄存器复制、FIFO descriptor 或其他等价实现，待 RTL 设计确认。
 
 ## 5. 自定义指令集定义
@@ -291,19 +294,20 @@ DMA 任务：通过 DMA 专用状态寄存器记录任务执行状态，并通�
 | `nx.npu.read rd, rs1`        | `0x1`         | 1    | 1     | 0     | `rs1` = Register ID                      | 读取 NPU 寄存器      |
 | `nx.npu.start rd, rs1`       | `0x2`         | 1    | 1     | 0     | `rs1` = Compute Selector                 | 提交计算任务          |
 | `nx.npu.dma.start rd`        | `0x3`         | 1    | 0     | 0     | 无源操作数；DMA 参数来自配置寄存器                      | 提交已配置的 DMA 任务   |
-| Reserved                     | `0x4–0xF`     | —    | —     | —     | —                                        | 保留              |
+| `nx.npu.reset rd`            | `0x4`         | 1    | 0     | 0     | 无源操作数；复位范围由本规范定义                         | 请求 NPU 软复位       |
+| Reserved                     | `0x5–0xF`     | —    | —     | —     | —                                        | 保留              |
 |                              |               |      |       |       |                                          |                 |
 
-`[待定]` 是否需要定义复位NPU指令。
+`nx.npu.reset` 使用原 Reserved 编码 `0x4`；其指令格式和复位过程见第 5.6.1 节。
 
 #### 5.2.1 `nx.npu.start` 的 Compute Selector
 
 `nx.npu.start` 的 `rs1` 只描述计算操作：
 
-| `rs1` 位   | 字段        | 位宽 | 含义 |
-| --------- | --------- | ---: | --- |
-| `[9:0]`   | `OP_TYPE` | 10 bit | 计算任务类别，支持最多 1024 种算子类型编码 |
-| `[13:10]` | `OP_MODE` | 4 bit | Pool/Elementwise 子模式 |
+| `rs1` 位   | 字段        |     位宽 | 含义                                |
+| --------- | --------- | -----: | --------------------------------- |
+| `[9:0]`   | `OP_TYPE` | 10 bit | 计算任务类别，支持最多 1024 种算子类型编码          |
+| `[13:10]` | `OP_MODE` |  4 bit | Pool/Elementwise等算子的子模式           |
 | `[31:14]` | Reserved  | 18 bit | 必须为 0；RV64 下 `[XLEN-1:32]` 也必须为 0 |
 
 Selector 编码统一定义为：
@@ -314,17 +318,17 @@ rs1 = ((uint32_t)OP_MODE << 10) | (uint32_t)OP_TYPE;
 
 其中 `OP_TYPE` 的有效编码范围为 `0x000–0x3FF`，`OP_MODE` 的有效编码范围为 `0x0–0xF`。对于不使用子模式的算子，`OP_MODE` 必须为 0。
 
-| `OP_TYPE` | 名称          | `OP_MODE`        | 任务含义 |
-|---------:|---------------|------------------|---------|
-| `0x000` | CONV2D      | 必须为 0            | 普通卷积 |
-| `0x001` | DEPTHWISE   | 必须为 0            | 深度卷积 |
-| `0x002` | POOL        | Pool mode        | Pool/Reduce |
-| `0x003` | ELEMENTWISE | Elementwise mode | Elementwise 具体运算，包括 ADD / SUB / MUL / MAX / MIN 等 |
-| `0x004–0x3FF` | Reserved | — | 保留给后续算子类型扩展 |
+|     `OP_TYPE` | 名称          | `OP_MODE`        | 任务含义                                              |
+| ------------: | ----------- | ---------------- | ------------------------------------------------- |
+|       `0x000` | CONV2D      | 必须为 0            | 普通卷积                                              |
+|       `0x001` | DEPTHWISE   | 必须为 0            | 深度卷积                                              |
+|       `0x002` | POOL        | Pool mode        | Pool/Reduce                                       |
+|       `0x003` | ELEMENTWISE | Elementwise mode | Elementwise 具体运算，包括 ADD / SUB / MUL / MAX / MIN 等 |
+| `0x004–0x3FF` | Reserved    | —                | 保留给后续算子类型扩展                                       |
 
 #### 5.2.2 DMA 参数配置
 
-DMA 的源/目的 Region、Offset、Length、Size、Stride、Skip 和控制模式全部通过nx.npu.config指令写入 DMA 配置寄存器。指令只负责提交已经配置好的 DMA 描述符。
+DMA 的源/目的 Region、Offset、Length、Size、Stride、Skip 和传输维度全部通过 `nx.npu.config` 写入 DMA0 配置寄存器。`nx.npu.dma.start` 只负责提交已经配置好的 DMA 描述符，不携带地址或长度操作数。DMA0 寄存器及字段见第 6.12 节。
 
 ### 5.2.3 Arm U65 命令到 NX 指令的映射
 
@@ -343,11 +347,14 @@ Arm U65 的 `NPU_SET_*` 是命令流中的寄存器配置命令，`NPU_OP_*` 是
 | `NPU_OP_POOL`                             | `nx.npu.start`，`OP_TYPE=POOL`              | Pool mode 通过 `rs1.OP_MODE` 指定             |
 | `NPU_OP_ELEMENTWISE`                      | `nx.npu.start`，`OP_TYPE=ELEMENTWISE`       | Elementwise mode 通过 `rs1.OP_MODE` 指定      |
 | `NPU_OP_DMA_START`                        | `nx.npu.dma.start rd`                      | 独立 DMA 提交指令，参数来自 DMA 配置寄存器                |
-| `NPU_OP_DMA_WAIT`                         | ==🔴不定义直接对应指令==                             | ==🔴采用状态寄存器和 IRQ 异步通知，不阻塞等待==              |
-| `NPU_OP_IRQ`                              | ==🔴不定义直接对应指令==                             | ==🔴任务完成/失败由 NPU 事件自动产生 IRQ==              |
-| `NPU_OP_STOP`                             | ==🔴v0.1 不定义==                              | ==🔴若新 NPU 需要可取消任务，后续单独定义安全停止语义==          |
-| `NPU_OP_KERNEL_WAIT`                      | ==🔴v0.1 不定义==                              | ==🔴若任务调度器需要显式 Kernel Barrier，再定义同步机制==    |
-| `NPU_OP_PMU_MASK`                         | ==🔴暂不映射==                                  | ==🔴性能计数器控制作为后续 PMU 扩展==                   |
+| 无直接 U65 命令对应                             | `nx.npu.reset rd`                          | NX NPU 软复位请求；使用 NX 自定义指令编码，不映射为 U65 命令     |
+| `NPU_OP_DMA_WAIT`                         | ==🔴暂不支持==                                 | ==🔴采用状态寄存器和 IRQ 异步通知，不阻塞等待==             |
+| `NPU_OP_IRQ`                              | 不定义直接对应指令                                  | 任务完成/失败由 NPU 事件自动产生 IRQ                   |
+| `NPU_OP_STOP`                             | ==🔴暂不支持==                                 | ==🔴若新 NPU 需要可取消任务，后续单独定义安全停止语义==         |
+| `NPU_OP_KERNEL_WAIT`                      | ==🔴暂不支持==                                 | ==🔴若任务调度器需要显式 Kernel Barrier，再定义同步机制==   |
+| `NPU_OP_PMU_MASK`                         | ==🔴暂不支持==                                 | ==🔴性能计数器控制作为后续 PMU 扩展==                  |
+|                                           |                                            |                                           |
+|                                           |                                            |                                           |
 
 ### 5.3 `nx.npu.config` — 配置 NPU 寄存器
 
@@ -388,7 +395,7 @@ nx.npu.config rd, rs1, rs2
 
 - `nx.npu.config` 只负责单个寄存器的局部合法性检查，例如 Register ID、枚举值、保留位、地址高位和字段范围。
 - 完整任务是否具备执行条件，由 `nx.npu.start` 根据 Compute Selector 选择算子后触发计算配置校验；`nx.npu.dma.start` 根据 DMA 配置寄存器触发 DMA 描述符校验。
-- 配置写入失败通过 `rd.CFG_VALID=0` 返回，不使用 `nice_rsp_1cyc_err` 将普通配置错误转化为 Illegal Instruction Exception。
+- 配置写入失败通过 `rd.CFG_VALID=0` 返回。
 
 ### 5.4 `nx.npu.read` — 读取 NPU 寄存器
 
@@ -517,6 +524,52 @@ nx.npu.dma.start rd
 - DMA 任务与计算任务使用独立的提交队列/反压资源；一个队列满不应仅因另一个队列满而被拒绝。
 - Conv2D/Depthwise/Pool 内部为取 IFM、Weight、Bias/Scale 和写回 OFM 而触发的数据搬运，仍由 NPU 内部自动调度，不要求 CPU 显式发出 `nx.npu.dma.start`。
 
+### 5.6.1 `nx.npu.reset` — 请求 NPU 软复位
+
+**汇编格式**
+
+```asm
+nx.npu.reset rd
+```
+
+**指令编码**
+
+| 字段 | 值 | 说明 |
+|---|---:|---|
+| `opcode` | `custom-0` (`0001011`) | 与本指令集其他指令相同 |
+| `funct7[3:0]` | `0x4` | 使用 v0.6 指令表中的 Reserved 编码 |
+| `funct7[6:4]` | `000` | NICE 类型位约束不变 |
+| `xd/xs1/xs2` | `1/0/0` | 只写回 `rd`，不读取源操作数 |
+| `rs1/rs2` | 不使用 | 编码为 0；硬件忽略其值或由 Decoder 要求为 0，最终以指令编码规范冻结为准 |
+
+**执行语义**
+
+1. 指令只发出软复位请求，不在 NICE 通道上等待整个 NPU 复位完成；NICE 立即返回 `NPU_RESET_RESULT`。
+2. 请求被接受后，NPU 进入 `RESETTING`：停止接受新的 Compute 和显式 DMA 提交，并阻止新的内部 DMA Job 派发。
+3. 清除尚未启动的 Compute/DMA 队列项；对已经发出的 AXI 读写事务，必须按 AXI 协议接收/处理其返回响应后，才能复位相关事务跟踪状态。不得直接丢弃仍在总线中的事务或提前复用其 ID。
+4. 对正在执行的 Compute Operation 和显式 M2M DMA，复位语义为 Abort；复位完成后不保证输出 Tensor 完整，也不保证被中止 DMA 的目的缓冲区内容有效。软件必须重新配置并重新提交任务。
+5. 排空/中止处理完成后，复位 NPU 可复位域内的控制状态、队列、计数器、配置寄存器、Sticky 状态、中断挂起和错误记录；只读产品标识 `NPU_ID` 不受影响。各 SRAM 数据阵列是否清零不作保证，软件不得依赖复位清除 SRAM 内容。
+6. 复位完成后清除 `RESETTING`，NPU 回到空闲状态；所有原配置均视为无效，软件必须重新写入配置。
+7. 若 AXI 响应无法返回，复位可能无法完成；系统级超时、总线隔离或外部硬复位属于 SoC 恢复机制，不由本指令单独保证。
+
+**返回值 `NPU_RESET_RESULT`**
+
+| 位 | 字段 | 含义 |
+|---|---|---|
+| `[0]` | `ACCEPTED` | 1：复位请求已接受；0：请求未接受 |
+| `[7:1]` | `REJECT_REASON` | 0：无拒绝；1：复位已在进行；2：当前硬件状态不允许请求；其他保留 |
+| `[31:8]` | Reserved | 读 0 |
+
+`ACCEPTED=1` 仅表示复位请求已被接收，不表示复位已经完成。软件应轮询 `NPU_EXEC_STATUS.RESETTING` 或等待 Reset 完成状态/事件后，再重新配置 NPU。`rd=x0` 时可以丢弃返回值，但复位请求仍须执行。
+
+**并发与重复请求**
+
+- `nx.npu.reset` 与 `nx.npu.start`、`nx.npu.dma.start` 同时到达时，必须由 Decoder/提交仲裁逻辑定义确定性优先级；建议 Reset 优先，正在握手的提交要么先被明确接受并随后 Abort，要么明确拒绝，不允许状态不确定。
+- `RESETTING=1` 期间，新的 `nx.npu.start` 和 `nx.npu.dma.start` 必须返回拒绝结果；`nx.npu.read` 可用于读取 Reset 状态。
+- Reset 进行中再次执行 `nx.npu.reset`，返回 `ACCEPTED=0, REJECT_REASON=RESET_IN_PROGRESS`，不重新启动复位流程。
+
+[设计建议] 上述软复位范围和 AXI 排空行为需要在 RTL reset-domain、DMA Master 和 SoC 总线协议评审中冻结；不得把软复位等同于异步拉低整个 SoC 的硬复位。
+
 ### 5.7 Outstanding Operation、全局状态与错误管理
 
 `[设计决策]` 参考 Arm Ethos-U65 的状态管理思路, 硬件内部通过 Outstanding Operation、Stripe Context、Block Counter、DMA Job FIFO 和 AXI Outstanding Counter 跟踪执行进度；CPU 通过全局状态寄存器、错误寄存器和 IRQ 获得执行结果。
@@ -552,13 +605,13 @@ Operation 完成条件必须覆盖计算和输出数据写回，不能仅以最�
 
 DMA 状态由硬件内部队列和 Outstanding Counter 跟踪，不向 CPU 暴露每个 Job 或 Descriptor 的独立状态。
 
-| DMA 对象 | 内部完成条件 |
-|---|---|
-| IFM/Weight/Bias Job | 对应数据读取、必要的 Unpack/Buffer 写入完成 |
-| OFM Job | 对应 Block 的所有写事务响应完成 |
-| 显式 M2M DMA Descriptor | 描述符要求的全部读写事务完成，目标数据已写入 |
-| AXI Read Transaction | 对应 Read 数据传输完成 |
-| AXI Write Transaction | 对应 Write Response 返回 |
+| DMA 对象                | 内部完成条件                        |
+| --------------------- | ----------------------------- |
+| IFM/Weight/Bias Job   | 对应数据读取、必要的 Unpack/Buffer 写入完成 |
+| OFM Job               | 对应 Block 的所有写事务响应完成           |
+| 显式 M2M DMA Descriptor | 描述符要求的全部读写事务完成，目标数据已写入        |
+| AXI Read Transaction  | 对应 Read 数据传输完成                |
+| AXI Write Transaction | 对应 Write Response 返回          |
 
 算子内部 IFM、Weight、Bias/Scale 和 OFM DMA 属于 Compute Operation 的内部执行阶段；显式 M2M DMA 由 `nx.npu.dma.start` 提交。两者可以有独立的内部队列和资源反压，但错误统一上报到 NPU 全局错误状态。
 
@@ -571,36 +624,37 @@ DMA 状态由硬件内部队列和 Outstanding Counter 跟踪，不向 CPU 暴�
 | 可检测的操作/配置错误 | 非法算子配置、非法 DMA 描述符、非法地址/格式      | 设置对应全局错误状态和错误码；按实现策略拒绝提交或终止相关执行                                 |
 | 全局/不可恢复硬件错误 | AXI Bus Abort、不可纠正 ECC、内部状态机故障 | 设置全局 Fatal/Error 状态，记录 Fault Source/Channel/Interface；必要时停止 NPU |
 
-建议的全局错误码如下。错误码是 NPU 级别的故障摘要，不是逐任务错误码：
+建议的全局错误码如下：
 
-| 编码 | 名称 | 含义 |
-|---:|---|---|
-| `0x00` | `NONE` | 无错误 |
-| `0x01` | `INVALID_CONFIG` | 计算配置非法或缺少必需配置 |
-| `0x02` | `INVALID_DMA_DESC` | DMA 描述符或 DMA 参数非法 |
-| `0x03` | `INVALID_ADDRESS` | 外部地址、Region 或地址范围非法 |
-| `0x04` | `INVALID_FORMAT` | 数据格式或精度不支持 |
-| `0x05` | `DMA_READ_ERROR` | DMA 读事务失败 |
-| `0x06` | `DMA_WRITE_ERROR` | DMA 写事务失败 |
-| `0x07` | `SRAM_ACCESS_ERROR` | NPU 内部 SRAM 访问错误 |
-| `0x08` | `COMPUTE_ERROR` | MAC、Pool、Elementwise 或 AO 执行错误 |
-| `0x09` | `ECC_FATAL` | 不可纠正 ECC 错误 |
-| `0x0A` | `INTERNAL_ERROR` | NPU 内部控制/状态机错误 |
-| `0x0B` | `TIMEOUT` | 执行超时 |
-| `0x0C` | `ABORTED` | 执行被系统终止 |
-| `0x0D–0xFF` | Reserved | 保留扩展 |
+|          编码 | 名称                  | 含义                             |
+| ----------: | ------------------- | ------------------------------ |
+|      `0x00` | `NONE`              | 无错误                            |
+|      `0x01` | `INVALID_CONFIG`    | 计算配置非法或缺少必需配置                  |
+|      `0x02` | `INVALID_DMA_DESC`  | DMA 描述符或 DMA 参数非法              |
+|      `0x03` | `INVALID_ADDRESS`   | 外部地址、Region 或地址范围非法            |
+|      `0x04` | `INVALID_FORMAT`    | 数据格式或精度不支持                     |
+|      `0x05` | `DMA_READ_ERROR`    | DMA 读事务失败                      |
+|      `0x06` | `DMA_WRITE_ERROR`   | DMA 写事务失败                      |
+|      `0x07` | `SRAM_ACCESS_ERROR` | NPU 内部 SRAM 访问错误               |
+|      `0x08` | `COMPUTE_ERROR`     | MAC、Pool、Elementwise 或 AO 执行错误 |
+|      `0x09` | `ECC_FATAL`         | 不可纠正 ECC 错误                    |
+|      `0x0A` | `INTERNAL_ERROR`    | NPU 内部控制/状态机错误                 |
+|      `0x0B` | `TIMEOUT`           | 执行超时                           |
+|      `0x0C` | `ABORTED`           | 执行被系统终止                        |
+| `0x0D–0xFF` | Reserved            | 保留扩展                           |
 
 `[设计建议]` 采用 First-Fault Capture：首次错误写入后保持，直到软件按规定清除；后续错误仍可置位各自的 IRQ Sticky 位，但不覆盖首个错误详情。不可恢复错误的清除必须与 Reset/恢复流程绑定。
 
 #### 5.7.5 全局状态与错误寄存器
 
-全局状态寄存器负责汇总 Compute、DMA 和 NPU 故障，不包含 Task ID 或逐任务 Slot 字段。
+全局状态寄存器负责汇总 Compute、DMA 和 NPU 故障。
 
 - `NPU_STATUS`：NPU Running/Stopped、Compute 完成/错误摘要、DMA 错误摘要、Fatal 状态及 Fault Channel。
 - `NPU_EXEC_STATUS`：当前 Compute/DMA 活动状态、提交资源是否可用、输出排空状态。
 - `NPU_ERROR_CODE`：锁存的全局错误码。
 - `NPU_ERROR_INFO`：错误来源类别、访问通道和接口信息。
 - `NPU_INT_STATUS`：Compute 完成/错误、DMA 完成/错误及全局硬件错误的 Sticky IRQ 事件。
+- `NPU_EXEC_STATUS.RESETTING`：软复位正在执行；复位请求接受与复位完成是两个不同事件。
 
 寄存器位定义见第 6.3 节。全局错误寄存器的清除规则必须与故障恢复/复位策略一致；不可恢复 Bus Abort 或 ECC Fatal 不得仅通过清除 IRQ 位恢复 NPU。
 
@@ -621,6 +675,7 @@ DMA 状态由硬件内部队列和 Outstanding Counter 跟踪，不向 CPU 暴�
 | `nx.npu.config`                     | One-Cycle Response with data | 需要立即返回配置有效/无效                   |
 | `nx.npu.read` / `nx.npu.read`       | One-Cycle Response with data | 寄存器读取                           |
 | `nx.npu.start` / `nx.npu.dma.start` | One-Cycle Response with data | 立即返回任务接受/拒绝结果；后台执行继续运行 |
+| `nx.npu.reset`                    | One-Cycle Response with data | 立即返回复位请求接受/拒绝结果；复位在后台完成 |
 
 计算任务和DMA任务是异步任务，完成通过中断和状态寄存器来返回结果。
 
@@ -645,7 +700,7 @@ DMA 状态由硬件内部队列和 Outstanding Counter 跟踪，不向 CPU 暴�
 | `0x003C`            | Region Configuration                                   | 每个 Region 使用 2-bit 配置                                 |
 | `0x0040–0x004C`     | AXI Limit                                              | 可选的 AXI outstanding / burst / memory type 配置          |
 | `0x0080–0x00BC`     | Base Pointer                                           | `BASEP0..BASEP7`，每个 64-bit                            |
-| `0x0800–0x08CC`     | IFM / OFM / Kernel / Accumulator / Activation / M2M 配置 | 沿用 Arm U65 TSU 配置寄存器分组                                |
+| `0x0800–0x08D0`     | IFM / OFM / Kernel / Accumulator / Activation / M2M 配置 | 沿用 Arm U65 TSU 配置寄存器分组                                |
 | `0x0900–0x093C`     | IFM2 配置                                                | 第二输入张量、Broadcast 和 Scalar                             |
 | `0x0A00–0x0AE4`     | IFM / OFM / Weight / Scale / DMA0 地址与 Stride           | 40-bit 地址拆分为 LO/HI                                    |
 | `0x0B00–0x0B58`     | IFM2 地址、Weight1、Scale1                                 | 双输入/多 Core 参考字段；是否实现由新 NPU 资源决定                       |
@@ -657,41 +712,41 @@ DMA 状态由硬件内部队列和 Outstanding Counter 跟踪，不向 CPU 暴�
 
 以下定义保留了Arm U65 Base Register 的地址位置和状态组织方式；扩展状态和中断详情放在 `0x0C00` 区域。==🔴新设计需要更新Register ID==。
 
-| Register ID | 寄存器                 | 访问             | 有效位      | 功能                                                                 |
-| -----------: | ------------------- | -------------- | -------- | ------------------------------------------------------------------ |
-| `0x0000`    | `NPU_ID`            | RO             | `[31:0]` | 产品/架构/版本标识，沿用 Arm Base ID 位置                                       |
-| `0x0004`    | `NPU_STATUS`        | RO             | `[31:0]` | Arm 风格的全局状态摘要                                                      |
-| `0x0008`    | `NPU_CONTROL`       | Reserved       | —        | U65 Base CMD 的部分控制语义不在 v0.1 映射；任务启动由算子指令完成                         |
-| `0x000C`    | `NPU_RESET`         | Reserved / 待定义 | —        | 软复位语义需结合新 NPU reset domain 定义                                      |
-| `0x0C00`    | `NPU_EXEC_STATUS`   | RO             | `[15:0]` | 当前执行阶段和配置状态                                                        |
-| `0x0C04`    | `NPU_INT_ENABLE`    | RW             | `[5:0]`  | 中断使能掩码                                                             |
-| `0x0C08`    | `NPU_INT_STATUS`    | RW1C           | `[5:0]`  | Sticky interrupt status；写 1 清除对应位                                  |
-| `0x0C0C`    | `NPU_ERROR_CODE`    | RO / W1C*      | `[7:0]`  | 全局 First-Fault 错误码；清除规则与故障恢复策略绑定                                      |
-| `0x0C10`    | `NPU_ERROR_INFO`    | RO             | `[15:0]` | 全局错误来源、访问通道和接口信息                                                    |
-| `0x0C14`    | `NPU_ERROR_ADDR_LO` | RO             | `[31:0]` | 可选的首个故障地址低 32 bit；若硬件不捕获则读 0                                        |
-| `0x0C18`    | `NPU_ERROR_ADDR_HI` | RO             | `[31:0]` | 可选的首个故障地址高 32 bit；若硬件不捕获则读 0                                        |
-| `0x0C1C`    | `NPU_VERSION`       | RO             | `[31:0]` | NX NPU ISA/RTL 版本标识                                                |
+|  Register ID | 寄存器                     | 访问             | 有效位          | 功能                                             |
+| -----------: | ----------------------- | -------------- | ------------ | ---------------------------------------------- |
+|     `0x0000` | `NPU_ID`                | RO             | `[31:0]`     | 产品/架构/版本标识                                     |
+|     `0x0004` | `NPU_STATUS`            | RO             | `[31:0]`     | 全局状态摘要                                         |
+| ~~`0x0008`~~ | ~~`NPU_CONTROL`~~       | ~~Reserved~~   | ~~—~~        | ~~U65 Base CMD 的部分控制语义不在 v0.1 映射；任务启动由算子指令完成~~ |
+|     `0x000C` | `NPU_RESET`             | Reserved        | —            | 不通过寄存器写触发复位；软复位统一使用 `nx.npu.reset` 指令，该 Register ID 保留 |
+|     `0x0C00` | `NPU_EXEC_STATUS`       | RO             | `[15:0]`     | 当前执行阶段和配置状态                                    |
+|     `0x0C04` | `NPU_INT_ENABLE`        | RW             | `[5:0]`      | 中断使能掩码                                         |
+|     `0x0C08` | `NPU_INT_STATUS`        | RW1C           | `[5:0]`      | Sticky interrupt status；写 1 清除对应位              |
+|     `0x0C0C` | `NPU_ERROR_CODE`        | RO / W1C*      | `[7:0]`      | 全局 First-Fault 错误码；清除规则与故障恢复策略绑定               |
+|     `0x0C10` | `NPU_ERROR_INFO`        | RO             | `[15:0]`     | 全局错误来源、访问通道和接口信息                               |
+| ~~`0x0C14`~~ | ~~`NPU_ERROR_ADDR_LO`~~ | ~~RO~~         | ~~`[31:0]`~~ | ~~可选的首个故障地址低 32 bit；若硬件不捕获则读 0~~               |
+| ~~`0x0C18`~~ | ~~`NPU_ERROR_ADDR_HI`~~ | ~~RO~~         | ~~`[31:0]`~~ | ~~可选的首个故障地址高 32 bit；若硬件不捕获则读 0~~               |
+|     ~~`0x0C1C`~~ | ~~`NPU_VERSION`~~           | ~~RO~~             | ~~`[31:0]`~~     | ~~NX NPU ISA/RTL 版本标识~~                            |
 
 
 
 #### 6.3.1 `NPU_STATUS`
 
-| Bit | 字段 | 含义 |
-|---:|---|---|
-| 0 | `STATE` | 1：NPU 有 Compute/DMA 操作在途或正在排空；0：空闲 |
-| 1 | `IRQ_RAISED` | 至少一个中断事件处于挂起状态 |
-| 2 | `BUS_STATUS` | 检测到 AXI Bus Abort |
-| 3 | `RESET_STATUS` | NPU Reset 状态摘要 |
-| 4 | `OP_ERROR` | 至少一个 Compute Operation 发生错误（全局 Sticky 摘要） |
-| 5 | `OP_DONE` | 至少一个 Compute Operation 完成（全局 Sticky 摘要） |
-| 6 | `DMA_ERROR` | 至少一个 DMA 操作发生错误（全局 Sticky 摘要） |
-| 7 | `DMA_DONE` | 至少一个显式 M2M DMA 描述符完成（全局 Sticky 摘要） |
-| 8 | `ECC_FAULT` | NPU 内部 SRAM/数据路径 ECC 错误 |
-| 9 | `INTERNAL_FAULT` | NPU 内部控制/状态机故障 |
-| `[11:10]` | Reserved | 读 0 |
-| `[15:12]` | `FAULTING_CHANNEL` | 首个故障对应的 DMA/访问通道编号 |
-| `[16]` | `FAULTING_INTERFACE` | 首个故障对应的 AXI 接口 |
-| `[31:17]` | Reserved | 读 0 |
+|       Bit | 字段                   | 含义                                        |
+| --------: | -------------------- | ----------------------------------------- |
+|         0 | `STATE`              | 1：NPU 有 Compute/DMA 操作在途或正在排空；0：空闲        |
+|         1 | `IRQ_RAISED`         | 至少一个中断事件处于挂起状态                            |
+|         2 | `BUS_STATUS`         | 检测到 AXI Bus Abort                         |
+|         3 | `RESET_STATUS`       | NPU Reset 状态摘要                            |
+|         4 | `OP_ERROR`           | 至少一个 Compute Operation 发生错误（全局 Sticky 摘要） |
+|         5 | `OP_DONE`            | 至少一个 Compute Operation 完成（全局 Sticky 摘要）   |
+|         6 | `DMA_ERROR`          | 至少一个 DMA 操作发生错误（全局 Sticky 摘要）             |
+|         7 | `DMA_DONE`           | 至少一个显式 M2M DMA 描述符完成（全局 Sticky 摘要）        |
+|         8 | `ECC_FAULT`          | NPU 内部 SRAM/数据路径 ECC 错误                   |
+|         9 | `INTERNAL_FAULT`     | NPU 内部控制/状态机故障                            |
+| `[11:10]` | Reserved             | 读 0                                       |
+| `[15:12]` | `FAULTING_CHANNEL`   | 首个故障对应的 DMA/访问通道编号                        |
+|    `[16]` | `FAULTING_INTERFACE` | 首个故障对应的 AXI 接口                            |
+| `[31:17]` | Reserved             | 读 0                                       |
 
 `OP_DONE`、`OP_ERROR`、`DMA_DONE`、`DMA_ERROR` 是全局 Sticky 摘要，不编码 Operation ID、Stripe ID 或 Descriptor ID。它们表示至少发生过对应事件；多个同类事件可能合并为同一置位状态。
 
@@ -705,7 +760,8 @@ DMA 状态由硬件内部队列和 Outstanding Counter 跟踪，不向 CPU 暴�
 | 3 | `OUTPUT_DRAINING` | 计算已结束，但 AO/OFM 输出或写响应尚未完成 |
 | 4 | `CFG_VALID` | 当前待提交配置上下文通过最近一次完整校验 |
 | 5 | `BAD_REG_ACCESS` | 最近发生非法 Register ID 或非法读写访问 |
-| `[7:6]` | Reserved | 读 0 |
+| 6 | `RESETTING` | 1：软复位正在执行；0：复位流程已完成或未启动 |
+| 7 | Reserved | 读 0 |
 | `[15:8]` | `ACTIVE_OP` | 当前正在 Dispatch 的计算操作类型；若有两个 Stripe 在途，该字段不用于区分两个 Operation |
 | `[23:16]` | `COMPUTE_OUTSTANDING` | 内部 Outstanding Compute Operation 数量的只读摘要 |
 | `[31:24]` | `DMA_OUTSTANDING` | 显式 M2M DMA Outstanding Descriptor 数量的只读摘要 |
@@ -716,12 +772,12 @@ DMA 状态由硬件内部队列和 Outstanding Counter 跟踪，不向 CPU 暴�
 
 `NPU_ERROR_INFO` 建议采用以下布局：
 
-| 位 | 字段 | 含义 |
-|---|---|---|
-| `[3:0]` | `FAULT_SOURCE` | 0：Compute；1：IFM DMA；2：Weight DMA；3：Bias/Scale DMA；4：OFM DMA；5：M2M DMA；6：AXI/总线控制；7：SRAM/ECC；8：内部控制；其他保留 |
-| `[7:4]` | `FAULT_CHANNEL` | 出错的 DMA/访问通道编号 |
-| `[8]` | `FAULT_INTERFACE` | 发生错误的 AXI 接口编号/类型（具体编码待 SoC 接口冻结） |
-| `[15:9]` | Reserved | 读 0 |
+| 位        | 字段                | 含义                                                                                                      |
+| -------- | ----------------- | ------------------------------------------------------------------------------------------------------- |
+| `[3:0]`  | `FAULT_SOURCE`    | 0：Compute；1：IFM DMA；2：Weight DMA；3：Bias/Scale DMA；4：OFM DMA；5：M2M DMA；6：AXI/总线控制；7：SRAM/ECC；8：内部控制；其他保留 |
+| `[7:4]`  | `FAULT_CHANNEL`   | 出错的 DMA/访问通道编号                                                                                          |
+| `[8]`    | `FAULT_INTERFACE` | 发生错误的 AXI 接口编号/类型（具体编码待 SoC 接口冻结）                                                                       |
+| `[15:9]` | Reserved          | 读 0                                                                                                     |
 
 上述字段是全局故障来源摘要，不包含 Operation ID、Stripe ID 或 Descriptor ID。若共享资源故障无法可靠归属到单个 Operation，应报告实际检测到的共享通道/接口，不得推测具体 Operation 身份。
 
@@ -743,47 +799,48 @@ DMA 状态由硬件内部队列和 Outstanding Counter 跟踪，不向 CPU 暴�
 
 #### 6.4.1 Base Pointer
 
-`[RTL]` U65 参考 RTL 定义 8 个 64-bit Base Pointer。每个 Base Pointer 由两个 32-bit 寄存器组成：
+`[RTL]` [U65 参考] 定义 8 个 64-bit Base Pointer。每个 Base Pointer 由两个 32-bit 寄存器组成：
 
-| Register ID | 寄存器         | 地址组成            |
-| -----------: | ----------- | --------------- |
-| `0x0080`    | `BASEP0_LO` | `BASEP0[31:0]`  |
-| `0x0084`    | `BASEP0_HI` | `BASEP0[63:32]` |
-| `0x0088`    | `BASEP1_LO` | `BASEP1[31:0]`  |
-| `0x008C`    | `BASEP1_HI` | `BASEP1[63:32]` |
-| `0x0090`    | `BASEP2_LO` | `BASEP2[31:0]`  |
-| `0x0094`    | `BASEP2_HI` | `BASEP2[63:32]` |
-| `0x0098`    | `BASEP3_LO` | `BASEP3[31:0]`  |
-| `0x009C`    | `BASEP3_HI` | `BASEP3[63:32]` |
-| `0x00A0`    | `BASEP4_LO` | `BASEP4[31:0]`  |
-| `0x00A4`    | `BASEP4_HI` | `BASEP4[63:32]` |
-| `0x00A8`    | `BASEP5_LO` | `BASEP5[31:0]`  |
-| `0x00AC`    | `BASEP5_HI` | `BASEP5[63:32]` |
-| `0x00B0`    | `BASEP6_LO` | `BASEP6[31:0]`  |
-| `0x00B4`    | `BASEP6_HI` | `BASEP6[63:32]` |
-| `0x00B8`    | `BASEP7_LO` | `BASEP7[31:0]`  |
-| `0x00BC`    | `BASEP7_HI` | `BASEP7[63:32]` |
+| Register ID | 寄存器         | 地址组成            |     |
+| ----------: | ----------- | --------------- | --- |
+|    `0x0080` | `BASEP0_LO` | `BASEP0[31:0]`  |     |
+|    `0x0084` | `BASEP0_HI` | `BASEP0[63:32]` |     |
+|    `0x0088` | `BASEP1_LO` | `BASEP1[31:0]`  |     |
+|    `0x008C` | `BASEP1_HI` | `BASEP1[63:32]` |     |
+|    `0x0090` | `BASEP2_LO` | `BASEP2[31:0]`  |     |
+|    `0x0094` | `BASEP2_HI` | `BASEP2[63:32]` |     |
+|    `0x0098` | `BASEP3_LO` | `BASEP3[31:0]`  |     |
+|    `0x009C` | `BASEP3_HI` | `BASEP3[63:32]` |     |
+|    `0x00A0` | `BASEP4_LO` | `BASEP4[31:0]`  |     |
+|    `0x00A4` | `BASEP4_HI` | `BASEP4[63:32]` |     |
+|    `0x00A8` | `BASEP5_LO` | `BASEP5[31:0]`  |     |
+|    `0x00AC` | `BASEP5_HI` | `BASEP5[63:32]` |     |
+|    `0x00B0` | `BASEP6_LO` | `BASEP6[31:0]`  |     |
+|    `0x00B4` | `BASEP6_HI` | `BASEP6[63:32]` |     |
+|    `0x00B8` | `BASEP7_LO` | `BASEP7[31:0]`  |     |
+|    `0x00BC` | `BASEP7_HI` | `BASEP7[63:32]` |     |
+|             |             |                 |     |
 
 U65 参考 RTL 的 AXI 地址宽度为 40 bit，因此其 Base Pointer 的高位有效范围受实际 AXI 地址宽度约束。新 NPU 应根据自身 DMA 地址宽度定义高位有效范围，不能直接假设 64-bit 全部有效。
 
-#### 6.4.2 Region Configuration
+#### 6~~.4.2 Region Configuration~~
 
 | Register ID | 寄存器         | 字段                                                 |
 | -----------: | ----------- | -------------------------------------------------- |
 | `0x003C`    | `REGIONCFG` | `REGION0[1:0]`、`REGION1[3:2]`、...、`REGION7[15:14]` |
 
-`[RTL]` U65 的每个 Region 使用 2 bit 选择 AXI outstanding counter/接口资源。它不是 Base Pointer 索引；Region 编号用于选择 Base Pointer，而 RegionCFG 用于选择对应的总线资源配置。
+~~`[RTL]` U65 的每个 Region 使用 2 bit 选择 AXI outstanding counter/接口资源。它不是 Base Pointer 索引；Region 编号用于选择 Base Pointer，而 RegionCFG 用于选择对应的总线资源配置。~~
 
-**Region 地址解析：**
+~~**Region 地址解析：**~~
 
 ```text
 system_address = BASEP[region_id] + region_relative_offset
 
 ```
 
-该公式表达 Region Base Pointer 和偏移的逻辑关系。具体是否还需要加入额外地址变换、对齐或 memory attribute，取决于新 NPU DMA RTL 和 SoC 地址映射。
+~~该公式表达 Region Base Pointer 和偏移的逻辑关系。具体是否还需要加入额外地址变换、对齐或 memory attribute，取决于新 NPU DMA RTL 和 SoC 地址映射。~~
 
-#### 6.4.3 AXI Limit（可选）
+#### ~~6.4.3 AXI Limit（可选）~~
 
 | Register ID | 寄存器          | 参考字段                                                                                               |
 | -----------: | ------------ | -------------------------------------------------------------------------------------------------- |
@@ -792,7 +849,7 @@ system_address = BASEP[region_id] + region_relative_offset
 | `0x0048`    | `AXI_LIMIT2` | 同上                                                                                                 |
 | `0x004C`    | `AXI_LIMIT3` | 同上                                                                                                 |
 
-该组寄存器属于总线事务限制/属性配置，不是算子计算参数。如果新 NPU 的 AXI Master 不支持多组 outstanding 限制或不同 memory type，可保留 Register ID 但不实现对应字段；必须在硬件接口规范中明确读写行为。
+~~该组寄存器属于总线事务限制/属性配置，不是算子计算参数。如果新 NPU 的 AXI Master 不支持多组 outstanding 限制或不同 memory type，可保留 Register ID 但不实现对应字段；必须在硬件接口规范中明确读写行为。~~
 
 ### 6.5 IFM 配置寄存器
 
@@ -980,31 +1037,49 @@ IFM 地址寄存器沿用 U65 40-bit offset 组织。每个地址由 LO/HI 两�
 
 ### 6.12 显式 M2M DMA0 配置寄存器
 
-| Register ID         | 寄存器                | 有效字段               | 含义                       |
-| -------------------: | ------------------ | ------------------: | ------------------------ |
-| `0x08C0`            | `DMA0_SRC_REGION`  | Region/Mode 字段     | M2M 源 Region 选择          |
-| `0x08C4`            | `DMA0_DST_REGION`  | Region/Mode/RAM 字段 | M2M 目的 Region 或内部 RAM 选择 |
-| `0x08C8`            | `DMA0_SIZE0`       | 16 bit             | Strided M2M 的第一维 Size    |
-| `0x08CC`            | `DMA0_SIZE1`       | 16 bit             | Strided M2M 的第二维 Size    |
-| `0x0AC0` / `0x0AC4` | `DMA0_SRC_LO/HI`   | 40-bit offset      | M2M 源地址偏移                |
-| `0x0AC8` / `0x0ACC` | `DMA0_DST_LO/HI`   | 40-bit offset      | M2M 目的地址偏移               |
-| `0x0AD0` / `0x0AD4` | `DMA0_LEN_LO/HI`   | 40 bit             | M2M 总长度                  |
-| `0x0AD8` / `0x0ADC` | `DMA0_SKIP0_LO/HI` | 40 bit             | 第一维跳过字节数/步进参数            |
-| `0x0AE0` / `0x0AE4` | `DMA0_SKIP1_LO/HI` | 40 bit             | 第二维跳过字节数/步进参数            |
+本组寄存器描述由软件显式提交的 Memory-to-Memory DMA。软件先通过多条 `nx.npu.config` 写入 DMA0 描述符，再通过 `nx.npu.dma.start rd` 提交。DMA 启动后，硬件应锁存本次描述符，后续对 DMA0 配置寄存器的写入不得改变已经接受的传输。
 
-`nx.npu.dma.start` 提交上述显式 M2M DMA 描述符。U65 参考 RTL 的 Region 字段布局如下：
+| Register ID | 寄存器 | 有效字段 | 含义 |
+|---:|---|---|---|
+| `0x08C0` | `DMA0_SRC_REGION` | `[10:9]`、`[2:0]` | 源传输维度/Stride Mode 与源 Region 或 Core 选择 |
+| `0x08C4` | `DMA0_DST_REGION` | `[10:9]`、bit `[8]`、`[2:0]` | 目的传输维度/Stride Mode、目的 RAM 类型及 Region/Core 选择 |
+| `0x08C8` | `DMA0_SIZE0` | `[15:0]` | 第二维传输元素/行数参数；精确定义由 DMA 地址生成 RTL 冻结 |
+| `0x08CC` | `DMA0_SIZE1` | `[15:0]` | 第三维传输元素/平面数参数；精确定义由 DMA 地址生成 RTL 冻结 |
+| `0x08D0` | `DMA0_CONTROL` | `[1:0]` | 传输维度：0=1D，1=2D，2=3D，3=Reserved |
+| `0x0AC0` / `0x0AC4` | `DMA0_SRC_LO/HI` | 40-bit offset | M2M 源地址偏移；与源 Region/Base Pointer 组合，或按内部 RAM 模式解释 |
+| `0x0AC8` / `0x0ACC` | `DMA0_DST_LO/HI` | 40-bit offset | M2M 目的地址偏移；与目的 Region/Base Pointer 组合，或作为内部 RAM 地址 |
+| `0x0AD0` / `0x0AD4` | `DMA0_LEN_LO/HI` | 40 bit | 总传输长度，单位 Byte；必须满足地址对齐及 DMA 支持范围 |
+| `0x0AD8` / `0x0ADC` | `DMA0_SKIP0_LO/HI` | 40 bit | 2D/3D 模式下第一维边界后的额外跳过字节数/地址步进参数 |
+| `0x0AE0` / `0x0AE4` | `DMA0_SKIP1_LO/HI` | 40 bit | 3D 模式下第二维边界后的额外跳过字节数/地址步进参数 |
 
-| 寄存器               | Bit      | 字段               | 含义                                           |
-| ----------------- | --------: | ---------------- | -------------------------------------------- |
-| `DMA0_SRC_REGION` | `[10:9]` | `stride_mode`    | 0：1D；1：2D；2：3D；3：Reserved                    |
-| `DMA0_SRC_REGION` | `[2:0]`  | `region_or_core` | 源 Region/Base Pointer 或 Core 索引，具体由 M2M 模式决定 |
-| `DMA0_SRC_REGION` | `[8:3]`  | Reserved         | 写 0                                          |
-| `DMA0_DST_REGION` | `[10:9]` | `stride_mode`    | 目的端 Stride Mode                              |
-| `DMA0_DST_REGION` | `[8]`    | `ram`            | 0：AXI RAM；1：Shared Buffer RAM                |
-| `DMA0_DST_REGION` | `[2:0]`  | `region_or_core` | 目的 Region 或 Core 选择，具体由 `ram` 和实现配置决定        |
-| `DMA0_DST_REGION` | `[7:3]`  | Reserved         | 写 0                                          |
+**Region 字段定义（参考 U65，NX 字段仍需 RTL 评审）**
 
-源地址按源 Region 选择 Base Pointer 并加上源 Offset。目的端若 `ram=AXI_RAM`，则按目的 Region 选择 Base Pointer 并加上目的 Offset；若 `ram=SB_RAM`，目的 Offset 是 NPU 内部 Shared Buffer 地址，`region_or_core` 用于选择对应 Core/内部目标，不经过系统 Base Pointer。M2M 的具体 stride mode、对齐和可访问 RAM 类型必须由新 DMA RTL 明确。
+| 寄存器 | Bit | 字段 | 含义 |
+|---|---:|---|---|
+| `DMA0_SRC_REGION` | `[10:9]` | `stride_mode` | 0：1D；1：2D；2：3D；3：Reserved |
+| `DMA0_SRC_REGION` | `[2:0]` | `region_or_core` | 源 Region/Base Pointer 或 Core 索引，具体由 M2M 模式决定 |
+| `DMA0_SRC_REGION` | `[8:3]` | Reserved | 写 0 |
+| `DMA0_DST_REGION` | `[10:9]` | `stride_mode` | 目的端 Stride Mode；必须与 DMA0_CONTROL 的维度设置一致 |
+| `DMA0_DST_REGION` | `[8]` | `ram` | 0：AXI RAM；1：Shared Buffer RAM |
+| `DMA0_DST_REGION` | `[2:0]` | `region_or_core` | 目的 Region 或 Core 选择，具体由 `ram` 和实现配置决定 |
+| `DMA0_DST_REGION` | `[7:3]` | Reserved | 写 0 |
+| `DMA0_CONTROL` | `[1:0]` | `transfer_mode` | 0：1D；1：2D；2：3D；3：Reserved |
+| `DMA0_CONTROL` | `[31:2]` | Reserved | 写 0 |
+
+`DMA0_CONTROL.transfer_mode` 是描述符维度的主选择字段；源/目的 Region 中的 `stride_mode` 必须与其一致，否则 `nx.npu.dma.start` 返回 `INVALID_DMA_DESC`。1D 只使用 SRC、DST 和 LEN；2D 额外使用 SIZE0 与 SKIP0；3D 额外使用 SIZE1 与 SKIP1。SIZE 字段的计数基准、SKIP 是“额外跳过字节数”还是完整行/平面步长的一部分，必须在 DMA RTL 地址生成器接口冻结时统一定义，当前表述属于寄存器接口提案，不宣称已由新 RTL 验证。
+
+源地址按源 Region 选择 Base Pointer 并加上源 Offset。目的端若 `ram=AXI_RAM`，则按目的 Region 选择 Base Pointer 并加上目的 Offset；若 `ram=SB_RAM`，目的 Offset 是 NPU 内部 Shared Buffer 地址，`region_or_core` 用于选择对应 Core/内部目标，不经过系统 Base Pointer。M2M 的具体 stride mode、对齐、Burst 边界、可访问 RAM 类型及最大长度必须由新 DMA RTL 明确。
+
+**DMA 描述符校验要求**
+
+- SRC/DST Region 编号必须存在，且对应 Base Pointer 已配置（内部 Shared Buffer 目的端除外）。
+- SRC/DST 地址加长度不得发生地址位宽溢出；40-bit LO/HI 之外的保留高位必须为 0。
+- `DMA0_LEN` 必须非零；长度、地址对齐和最大 Burst/传输长度必须符合 DMA 实现约束。
+- `DMA0_CONTROL`、SRC_REGION 和 DST_REGION 的传输维度必须合法且一致；1D 不得依赖 SIZE/SKIP 字段。
+- 2D/3D 所需的 SIZE/SKIP 字段必须完整、非零/合法；源和目的地址步进计算不得越界。
+- 目的 RAM 类型、Region/Core 选择和地址范围必须匹配目标存储器实际可访问性。
+
+任何校验失败都拒绝该次 DMA 提交，不得部分启动描述符；具体错误通过 `nx.npu.dma.start` 的 `NPU_SUBMIT_RESULT` 返回，并按全局错误策略记录可见错误。
 
 ### 6.13 IFM2 地址、Weight1 和 Scale1 寄存器
 
@@ -1024,9 +1099,9 @@ IFM 地址寄存器沿用 U65 40-bit offset 组织。每个地址由 LO/HI 两�
 
 `WEIGHT1` / `SCALE1` 是 U65 双 Core 参考配置中的字段。新 NPU 若为单计算 Core，可以将这些 ID 保留为 Reserved；若未来支持多 Core 或独立 Weight/Scale 通道，再定义其生效条件。
 
-## 7. 配置寄存器如何驱动微架构
+## ~~7. 配置寄存器如何驱动微架构~~
 
-### 7.1 Conv2D 配置到数据通路的映射
+### ~~7.1 Conv2D 配置到数据通路的映射~~
 
 | 数据通路阶段                 | 关键寄存器                                                            | 配置内容                         | 硬件使用方式                                          |
 | ---------------------- | ---------------------------------------------------------------- | ---------------------------- | ----------------------------------------------- |
@@ -1040,18 +1115,18 @@ IFM 地址寄存器沿用 U65 40-bit offset 组织。每个地址由 LO/HI 两�
 | AO Scale / Activation  | `OFM_PRECISION`、`OFM_ZERO_POINT`、`OFM_SCALE`、`ACTIVATION*`       | 输出量化和激活                      | 执行 Scale、Shift、Rounding、Saturation 和 Activation |
 | OFM DMA                | `OFM_BASE*`、`OFM_STRIDE_*`、`OFM_REGION`                          | 输出地址和布局                      | 从 OB 读取打包输出并写回外部内存                              |
 
-### 7.2 配置寄存器不等于物理 SRAM 地址
+### ~~7.2 配置寄存器不等于物理 SRAM 地址~~
 
-`AB_START`、`IFM_IB_END` 和 `IFM2_IB_START` 是 NPU 内部 Buffer 布局参数，不是 CPU 物理地址，也不是外部 DMA 的 AXI 地址。它们必须按照新 NPU 内部 SRAM 的 Bank、Row、端口和保留区规则进行合法性检查。
+~~`AB_START`、`IFM_IB_END` 和 `IFM2_IB_START` 是 NPU 内部 Buffer 布局参数，不是 CPU 物理地址，也不是外部 DMA 的 AXI 地址。它们必须按照新 NPU 内部 SRAM 的 Bank、Row、端口和保留区规则进行合法性检查。~~
 
-U65 参考分析中，IB/AB/OB 的物理 Bank、逻辑 Bank 和地址布局具有专门约束。新 NPU 必须根据自己的 SRAM 组织重新定义内部地址字段宽度和范围，不能直接复制 U65 的 Bank 数量或地址边界。
+~~U65 参考分析中，IB/AB/OB 的物理 Bank、逻辑 Bank 和地址布局具有专门约束。新 NPU 必须根据自己的 SRAM 组织重新定义内部地址字段宽度和范围，不能直接复制 U65 的 Bank 数量或地址边界。~~
 
-### 7.3 自动 DMA 与显式 DMA 的区别
+### ~~7.3 自动 DMA 与显式 DMA 的区别~~
 
-- **算子相关 DMA：**Conv2D/Depthwise/Pool 执行时，NPU 控制器依据 IFM、Weight、Scale 和 OFM 配置自动发起相应数据流。
-- **显式 M2M DMA：**软件配置 DMA0 描述符后，执行 `nx.npu.dma.start`，要求 NPU 搬运软件指定的数据区域。
+- ~~**算子相关 DMA：**Conv2D/Depthwise/Pool 执行时，NPU 控制器依据 IFM、Weight、Scale 和 OFM 配置自动发起相应数据流。~~
+- ~~**显式 M2M DMA：**软件配置 DMA0 描述符后，执行 `nx.npu.dma.start`，要求 NPU 搬运软件指定的数据区域。~~
 
-`nx.npu.start` 不应要求 CPU 逐个发出 IFM DMA、Weight DMA、Bias DMA 和 OFM DMA 指令；否则会把内部数据调度职责重新推回 CPU，削弱 NPU 自动调度的价值。
+~~`nx.npu.start` 不应要求 CPU 逐个发出 IFM DMA、Weight DMA、Bias DMA 和 OFM DMA 指令；否则会把内部数据调度职责重新推回 CPU，削弱 NPU 自动调度的价值。~~
 
 ## 8. 控制流程与时序关系
 
@@ -1196,7 +1271,7 @@ flowchart TD
 5. 若多个同类操作在软件清除 Sticky 位前完成，单个位只表示至少发生过一次，不能区分具体操作，也不能表示精确完成次数。
 6. 当前版本不定义完成事件 FIFO、Task ID 或逐任务错误记录；若软件未来需要逐个确认每个异步提交的完成结果，必须另行增加完成计数/事件队列机制，不能仅依赖 Sticky 位。
 
-### 8.4 配置、接受和完成是三个不同事件
+### 8.~~4 配置、接受和完成是三个不同事件~~
 
 | 事件 | 发生位置 | CPU 获得的反馈 | 是否表示执行完成 |
 |---|---|---|---|
@@ -1206,7 +1281,7 @@ flowchart TD
 | DMA Completed | M2M DMA 描述符所有传输完成后 | `NPU_STATUS.DMA_DONE` 和 IRQ | 是 |
 | Execution Error | NPU 检测到执行/总线错误后 | 全局错误状态、`NPU_ERROR_CODE`、`NPU_ERROR_INFO` 和 IRQ | 失败 |
 
-**完成通知机制：**NPU 内部通过 Outstanding Operation/Descriptor 跟踪执行进度；CPU 通过 `NPU_STATUS`、`NPU_EXEC_STATUS`、`NPU_INT_STATUS` 和全局错误寄存器读取状态。全局 Sticky 位不提供逐 Operation 身份；软件清除 IRQ 后，硬件内部在途计数和队列按实际完成状态自动更新，不需要软件回收 内部 Stripe/Operation Context。
+~~**完成通知机制：**NPU 内部通过 Outstanding Operation/Descriptor 跟踪执行进度；CPU 通过 `NPU_STATUS`、`NPU_EXEC_STATUS`、`NPU_INT_STATUS` 和全局错误寄存器读取状态。全局 Sticky 位不提供逐 Operation 身份；软件清除 IRQ 后，硬件内部在途计数和队列按实际完成状态自动更新，不需要软件回收 内部 Stripe/Operation Context。~~
 
 ## 9. 具体案例 / 完整执行示例
 
@@ -1398,9 +1473,9 @@ nx.npu.config t2, t0, t1
 
 CPU 收到 IRQ 后，通过 `nx.npu.read` 读取 `NPU_STATUS`、`NPU_EXEC_STATUS`、`NPU_INT_STATUS`、`NPU_ERROR_CODE` 和 `NPU_ERROR_INFO`；随后按规则 W1C 清除已处理的 IRQ Sticky 位。
 
-## 10. 约束、边界条件与异常情况
+## 10. ~~约束、边界条件与异常情况~~
 
-### 10.1 指令和 NICE 约束
+### ~~10.1 指令和 NICE 约束~~
 
 | 条件               | 要求                                         | 违反后的影响                        | 依据 / 验证方式                         |
 | ---------------- | ------------------------------------------ | ----------------------------- | --------------------------------- |
@@ -1410,7 +1485,7 @@ CPU 收到 IRQ 后，通过 `nx.npu.read` 读取 `NPU_STATUS`、`NPU_EXEC_STATUS
 | `xd/xs1/xs2` 不匹配 | 必须与指令表一致                                   | 操作数/结果行为不符合规范                 | `[待验证]` 指令译码仿真                    |
 | 请求握手未完成          | `valid` 和请求字段必须保持稳定到 `ready`               | 请求丢失或接口协议错误                   | `[Spec]` NICE Request Channel     |
 
-### 10.2 配置寄存器约束
+### ~~10.2 配置寄存器约束~~
 
 | 条件                                     | 要求                                                   | 违反后的影响                          |
 | -------------------------------------- | ---------------------------------------------------- | ------------------------------- |
@@ -1427,23 +1502,23 @@ CPU 收到 IRQ 后，通过 `nx.npu.read` 读取 `NPU_STATUS`、`NPU_EXEC_STATUS
 | Block Size 不合法                         | 必须满足 uBlock 粒度、MAC 阵列和 SRAM 约束                       | 完整上下文校验失败                       |
 | 缺少必需参数                                 | 算子执行前必须检查必需寄存器是否配置                                   | 执行指令返回 `ACCEPTED=0`             |
 
-### 10.3 执行与状态约束
+### ~~10.3 执行与状态约束~~
 
-1. `CFG_VALID=1` 只说明当前单个寄存器写入有效，不代表完整算子配置已经有效。
-2. `ACCEPTED=1` 只表示 Operation/Descriptor 已被接受，不代表 DMA 或 MAC 已完成。
-3. NPU 不得在已接受的 Operation 仍使用某个配置上下文时，让后续配置写入改变该 Operation 的参数；应通过内部 Stripe/Operation Context 保存必要快照。
-4. Compute 与显式 DMA 提交资源可以分别管理反压；一个队列满不应无条件阻塞另一个队列。接受后更新内部 Outstanding 计数，不分配 Task ID。
-5. Compute 成功完成以所有必需计算、AO 后处理和 OFM 写响应完成为准，而不是仅以 MAC 最后一个结果产生为准。
-6. 显式 M2M DMA 成功完成以描述符要求的全部读写事务完成、目标数据写入为准。
-7. 发生 DMA 或计算错误时，NPU 更新全局错误码和 Fault Source/Channel/Interface；若错误不可恢复或影响共享资源，应设置全局 Fatal 状态并按定义停止/排空 NPU。
-8. `NPU_INT_STATUS` 的 Sticky 事件采用 W1C；`NPU_ERROR_CODE/INFO` 的清除必须遵循 First-Fault Capture 和故障恢复规则。清除 IRQ 不等于恢复硬件故障。
-9. 全局 Sticky DONE/ERROR 位不能区分多个同类在途 Operation 的身份；如软件需要逐个确认完成，后续必须增加完成计数器或事件 FIFO。
+1. ~~`CFG_VALID=1` 只说明当前单个寄存器写入有效，不代表完整算子配置已经有效。~~
+2. ~~`ACCEPTED=1` 只表示 Operation/Descriptor 已被接受，不代表 DMA 或 MAC 已完成。~~
+3. ~~NPU 不得在已接受的 Operation 仍使用某个配置上下文时，让后续配置写入改变该 Operation 的参数；应通过内部 Stripe/Operation Context 保存必要快照。~~
+4. ~~Compute 与显式 DMA 提交资源可以分别管理反压；一个队列满不应无条件阻塞另一个队列。接受后更新内部 Outstanding 计数，不分配 Task ID。~~
+5. ~~Compute 成功完成以所有必需计算、AO 后处理和 OFM 写响应完成为准，而不是仅以 MAC 最后一个结果产生为准。~~
+6. ~~显式 M2M DMA 成功完成以描述符要求的全部读写事务完成、目标数据写入为准。~~
+7. ~~发生 DMA 或计算错误时，NPU 更新全局错误码和 Fault Source/Channel/Interface；若错误不可恢复或影响共享资源，应设置全局 Fatal 状态并按定义停止/排空 NPU。~~
+8. ~~`NPU_INT_STATUS` 的 Sticky 事件采用 W1C；`NPU_ERROR_CODE/INFO` 的清除必须遵循 First-Fault Capture 和故障恢复规则。清除 IRQ 不等于恢复硬件故障。~~
+9. ~~全局 Sticky DONE/ERROR 位不能区分多个同类在途 Operation 的身份；如软件需要逐个确认完成，后续必须增加完成计数器或事件 FIFO。~~
 
-### 10.4 权限和安全
+### ~~10.4 权限和安全~~
 
-`[Spec]` NICE 请求带有 `nice_req_mmode`，用于指示 CPU 当前是 Machine Mode 还是 User Mode。NPU 访问策略尚未冻结。
+~~`[Spec]` NICE 请求带有 `nice_req_mmode`，用于指示 CPU 当前是 Machine Mode 还是 User Mode。NPU 访问策略尚未冻结。~~
 
-`[设计建议]` 在权限策略确定前，先将 `nx.npu.config`、算子提交、DMA 和状态寄存器访问限制在 M-mode；若后续允许 U-mode 推理，必须增加任务地址范围、DMA Region 和中断状态的访问控制，避免用户态任务访问任意物理地址。
+~~`[设计建议]` 在权限策略确定前，先将 `nx.npu.config`、算子提交、DMA 和状态寄存器访问限制在 M-mode；若后续允许 U-mode 推理，必须增加任务地址范围、DMA Region 和中断状态的访问控制，避免用户态任务访问任意物理地址。~~
 
 ## 11. 关键结论
 
@@ -1454,12 +1529,14 @@ CPU 收到 IRQ 后，通过 `nx.npu.read` 读取 `NPU_STATUS`、`NPU_EXEC_STATUS
 3. 指令统一使用 `nx.npu.` 前缀。
 4. `nx.npu.config` 负责写入一个 NPU 配置寄存器，并返回配置有效/无效。
 5. 配置和执行分离：`nx.npu.start` 根据 OP_TYPE/OP_MODE 选择并提交计算操作。
-6. 计算操作统一通过 `nx.npu.start rd, rs1` 提交；显式 M2M DMA 使用独立 `nx.npu.dma.start rd`。
+6. 计算操作统一通过 `nx.npu.start rd, rs1` 提交；显式 M2M DMA 使用独立 `nx.npu.dma.start rd`；软复位通过 `nx.npu.reset rd` 请求。
 7. 不向软件分配 Task ID，不定义逐操作 `TASK_STATUS`、`TASK_ERROR` 或软件可见 Task Slot；内部仍保留 Stripe/Operation Context。
 8. Compute 内部通过 Outstanding Operation、双 Stripe Context、Block Counter 和 Block Dependency 跟踪在途操作。
 9. DMA 内部通过 Job FIFO、Descriptor Queue 和 AXI Outstanding Counter 跟踪传输。
 10. CPU 通过全局 `NPU_STATUS`、`NPU_EXEC_STATUS`、`NPU_ERROR_CODE`、`NPU_ERROR_INFO` 和 `NPU_INT_STATUS` 查询状态及错误。
 11. IRQ Sticky 位采用 W1C；全局错误详情的清除与故障恢复策略绑定。
+12. `nx.npu.reset` 使用 `funct7[3:0]=0x4`，不改变 v0.6 中 `0x0–0x3` 已定义指令的编码；复位请求异步完成，复位期间禁止新任务提交。
+13. 显式 M2M DMA0 使用独立配置寄存器组，`nx.npu.dma.start` 锁存描述符后异步执行。
 
 ### 11.2 基于参考 RTL 得到的设计结论
 
@@ -1479,9 +1556,128 @@ CPU 收到 IRQ 后，通过 `nx.npu.read` 读取 `NPU_STATUS`、`NPU_EXEC_STATUS
 - 需要全局 NPU 状态寄存器、Sticky IRQ 汇总、First-Fault 错误码和 Fault Source/Channel/Interface 记录。
 - 不需要软件可见 Task ID、逐任务状态/错误寄存器或软件回收接口；内部仍需要 Stripe/Operation Context。
 - 需要定义 DMA Region、Base Pointer、外部地址和内部 SRAM 地址之间的关系。
-- 需要在编译器/SDK 中提供 Register ID 常量、寄存器写入 API、计算/DMA 提交 API、全局状态/错误读取 API 和 ISR 驱动。
+- 需要在编译器/SDK 中提供 Register ID 常量、寄存器写入 API、计算/DMA 提交 API、Reset API、全局状态/错误读取 API 和 ISR 驱动。
 
-## 12. 尚未确认 / 待验证事项
+## 12. 影响软硬件接口的关键设计参数与待确认项
+
+本节只整理会影响 **ISA、配置寄存器定义、驱动程序、Runtime、编译器或 CPU–NPU 数据交互约定** 的参数。这里不是 NPU RTL 微架构参数清单，不规定 MAC 阵列规模、SRAM Bank 数量、AXI Outstanding 深度等纯硬件实现细节。
+
+判断原则：如果某项参数会改变软件写入的值、地址解释方式、数据布局、任务提交/完成行为，或软件必须遵守的约束，就应在本节定义；如果硬件可以在不改变软件接口和行为的前提下自行调整，则不属于本节范围。
+
+参数状态：
+
+- **已定义**：当前指令集/寄存器文档已有明确约定。
+- **部分定义**：已有字段或方向，但取值范围、边界或行为尚未完整定义。
+- **待确认**：需要结合 SoC 地址图、软件栈或算子支持范围确定。
+- **实现相关**：由 RTL/SoC 集成决定，原则上不作为软件可见参数；只有影响软件约束时才需要定义其外部表现。
+
+### 12.1 CPU–NPU 地址与内存访问约定
+
+| 参数 | 当前状态 | 对软件的影响 | 需要明确的内容 |
+|---|---|---|---|
+| NPU 外部 DMA 地址宽度 | 待确认 | Driver/Runtime 需要提供可被 NPU DMA 访问的地址；影响指针/地址寄存器定义 | 32-bit、40-bit 或其他宽度；是否允许高位地址；地址超范围时的错误行为 |
+| Base Pointer 与 Offset 组合规则 | 部分定义 | 软件/编译器需要知道配置的是完整地址还是 Region-relative offset | Base Pointer 数量、有效位宽、与 DMA SRC/DST Offset 的拼接/相加规则；溢出检查规则 |
+| CPU–NPU 共享内存范围 | 待确认 | 模型、IFM、Weight、Bias/Scale、OFM 必须放在 NPU 可访问的内存范围 | 哪些系统内存区域可被 DMA 访问；不可访问区域的处理方式 |
+| DMA 地址对齐要求 | 待确认 | 编译器和 Runtime 需要按要求分配/对齐 Tensor、Weight 和参数 | 源/目的地址对齐粒度；长度是否需要对齐；非对齐访问是否支持 |
+| DMA 地址单位 | 部分定义 | 软件必须知道地址和长度按 Byte、Element 还是 Beat 解释 | SRC/DST 是 Byte Address；LEN、SIZE、STRIDE、SKIP 的单位及换算规则 |
+| CPU 与 NPU 的 Cache/内存同步责任 | 待确认 | Driver 必须知道 DMA 前后是否执行 Cache clean/invalidate 及内存屏障 | 一致性由硬件保证，还是由软件维护；输入提交前、输出读取前的软件同步要求 |
+
+> AXI `DATA_WIDTH`、AXI `ID_WIDTH`、AXI Outstanding 深度和 AXI Master 数量属于总线/RTL 实现参数。只要它们不改变软件可见的地址、对齐、传输长度或完成语义，就不需要在 ISA Spec 中规定具体数值。若 AXI 数据宽度导致 DMA 有额外对齐/长度限制，则只需在本节定义该软件约束，不必把 AXI 总线位宽本身写成 ISA 参数。
+
+### 12.2 Tensor 描述与数据布局参数
+
+| 参数 | 当前状态 | 对软件的影响 | 需要明确的内容 |
+|---|---|---|---|
+| Tensor 维度顺序 | 部分定义 | 模型转换器和 Runtime 必须按相同维度解释 Tensor | NHWC/NCHW 等支持情况；每个 OP_TYPE 的布局限制 |
+| Tensor Shape 字段宽度 | 部分定义 | 决定最大可表达的 Width、Height、Channel、Batch | 各维度寄存器位宽、实际最大值、0/1 编码语义（例如 M1 字段） |
+| Stride 字段宽度与单位 | 部分定义 | 决定软件能描述的 Tensor 跨度和内存布局 | X/Y/C/Batch stride 的位宽、单位（Byte/Element）及允许范围 |
+| Padding / Dilation / Upscale | 部分定义 | 编译器需要将算子属性转换成硬件字段 | 各方向字段范围、步长语义、支持的 Dilation/Upscale 组合及不支持时的处理 |
+| Tensor 地址与内部 Buffer 地址的区分 | 已定义方向 | 软件需要知道哪些地址由 CPU 提供，哪些是 NPU 内部存储位置 | 外部系统地址字段与 NPU 内部 Buffer 配置字段的语义、合法范围和可见性 |
+| 内部 Buffer 软件可见性 | 待确认 | 决定 Runtime 是否需要显式管理 IFM/IFM2/Weight/Accumulator/OFM Buffer | Buffer 是否完全由 NPU 管理；若软件可配置，需定义容量、地址单位、边界和生命周期约束 |
+
+### 12.3 数据类型、量化与激活语义
+
+| 参数 | 当前状态 | 对软件的影响 | 需要明确的内容 |
+|---|---|---|---|
+| IFM/IFM2/Weight/OFM 支持的数据类型 | 部分定义 | 编译器决定算子能否映射到 NPU，以及是否需要拆分/回退 CPU | 各 OP_TYPE 支持的 INT8/UINT8/INT16/INT32 等类型及合法组合 |
+| 输入与输出 signedness | 部分定义 | 影响 Tensor 解释、量化参数和算子结果 | 每种算子的 signed/unsigned 约束；IFM 与 IFM2 是否必须匹配 |
+| Accumulator 格式 | 部分定义 | 量化/算子映射需要知道累加精度和溢出行为 | 支持的累加格式、与输入/权重精度的组合、溢出/饱和语义 |
+| Quantization 参数格式 | 部分定义 | 编译器需要生成 Scale、Multiplier、Shift、Zero Point | 参数位宽、有符号性、逐 Tensor/逐 Channel 支持、舍入和饱和规则 |
+| Activation Function 编码 | 部分定义 | 编译器需将融合激活映射为寄存器配置 | NONE、LUT、SIGMOID、TANH 等编码及各算子允许的组合 |
+| Activation Clip Range 与 MIN/MAX | 部分定义 | 决定 ReLU/ReLU6/Clamp 等融合是否可由硬件实现 | Clip Range、ACTIVATION_MIN/MAX 的处理顺序、比较域、优先级和合法组合 |
+| Elementwise 模式与 Broadcast | 部分定义 | 编译器需要判断两个输入的 Shape 是否可执行 | ADD/MUL 等模式编码；H/W/C 广播规则；Scalar 语义；IFM2 作为 A/B 的选择规则 |
+
+### 12.4 算子能力与配置限制
+
+| 参数 | 当前状态 | 对软件的影响 | 需要明确的内容 |
+|---|---|---|---|
+| OP_TYPE 编码空间 | 已定义 | 编译器生成任务选择值，Runtime/Driver 传递 OP_TYPE | `OP_TYPE[9:0]` 的已分配值、Reserved 值和扩展规则 |
+| OP_MODE 编码空间 | 已定义字段方向 | 编译器生成具体算子模式 | `OP_MODE[3:0]` 的各算子解释、默认值、保留值和非法组合 |
+| 每个 OP_TYPE 的必需配置 | 部分定义 | Driver/Runtime 必须知道启动前需要写哪些配置寄存器 | 必需/可选寄存器、字段默认值、配置有效性检查条件 |
+| 算子形状/参数限制 | 待确认 | 编译器决定是否能下发，或需要切分/回退 | Kernel、Stride、Padding、Channel、Pool 等参数的范围和组合限制 |
+| 算子融合能力 | 部分定义 | 图编译器决定哪些相邻算子可融合为一次 NPU Operation | Conv+Activation、Elementwise 等融合组合，以及融合后的量化/Clamp 语义 |
+| 不支持配置的处理 | 部分定义 | 软件需要区分配置错误、非法指令和硬件执行错误 | `nx.npu.config` 返回无效的条件；`nx.npu.start` 拒绝任务的条件和返回值 |
+
+### 12.5 DMA 软件编程模型
+
+| 参数 | 当前状态 | 对软件的影响 | 需要明确的内容 |
+|---|---|---|---|
+| 显式 DMA 的用途与适用范围 | 已定义方向 | Runtime 决定何时使用独立 M2M DMA，何时由算子数据流自动搬运 | 显式 DMA 与 Compute 内部数据搬运的职责边界 |
+| DMA 维度模式 | 部分定义 | Driver/Runtime 需要生成对应描述符 | 1D/2D/3D 的维度含义和合法组合 |
+| DMA LEN/SIZE/SKIP 语义 | 部分定义 | 软件必须按准确公式计算传输参数 | 每个字段的单位、计数基准、地址递增公式、行/平面间隙含义 |
+| DMA 最大长度与维度范围 | 待确认 | 编译器/Runtime 需要切分超限传输 | 单次传输最大 Byte 数、SIZE 最大值、SKIP 范围及分段规则 |
+| DMA 对齐与尾部处理 | 待确认 | 决定模型数据和中间 Buffer 的布局 | 非对齐地址/长度支持情况；尾部 Byte 的处理方式 |
+| DMA 配置与启动顺序 | 已定义方向 | Driver 必须遵循规定的寄存器写入和提交顺序 | `nx.npu.dma.config` 与 `nx.npu.dma.start` 的配置锁定、重复提交和忙状态行为 |
+| DMA 完成与错误通知 | 部分定义 | Driver 通过状态/IRQ 判断搬运是否结束及失败原因 | DONE/ERROR 的置位、清除、错误码、错误地址有效性和 IRQ 行为 |
+
+### 12.6 任务提交、状态、错误与复位语义
+
+| 参数 | 当前状态 | 对软件的影响 | 需要明确的内容 |
+|---|---|---|---|
+| Compute 提交接受条件 | 部分定义 | Runtime 知道何时任务已被 NPU 接受，何时需要重试/等待 | `nx.npu.start` 的返回值、Busy/Queue Full 行为、配置校验失败行为 |
+| 并发提交能力的软件可见保证 | 部分定义 | Runtime 决定是否可连续提交多个 Operation | 软件允许的 outstanding 提交数量；不要求软件感知内部 Stripe 调度细节 |
+| Compute/DMA 完成定义 | 部分定义 | Driver 知道何时可以读取输出或复用 Buffer | DONE 对应的最终完成点；OFM 写回是否必须完成后才报告完成 |
+| 全局状态寄存器语义 | 部分定义 | Driver 读取状态并管理任务生命周期 | NONE/RUNNING/DONE/ERROR 状态转换、Sticky 位和 W1C 清除规则 |
+| 错误码与错误信息 | 部分定义 | Driver 进行错误分类、日志记录和恢复 | 错误码分配、错误来源、First-Fault 规则、错误地址有效标志 |
+| IRQ 行为 | 部分定义 | Driver 注册 ISR 并处理中断 | Compute/DMA IRQ 来源、合并/独立方式、屏蔽、挂起和清除语义 |
+| `nx.npu.reset` 软件语义 | 部分定义 | Driver 执行错误恢复并重新初始化 NPU | 复位影响范围、执行中任务处理、复位完成判定、寄存器复位值及 SRAM 内容是否保留 |
+| Reset 后重新初始化要求 | 待确认 | Runtime/Driver 知道哪些配置必须重写 | NPU_ID/能力寄存器是否保留；配置寄存器、DMA 状态和错误状态的复位值 |
+
+### 12.7 版本识别与能力发现
+
+| 参数 | 当前状态 | 对软件的影响 | 需要明确的内容 |
+|---|---|---|---|
+| `NPU_ID` | 已定义寄存器方向 | Driver 识别产品/架构版本 | 字段编码、版本兼容规则和读取时机 |
+| NPU Capability | 待确认 | Driver/Runtime 判断当前硬件支持的算子、精度和功能 | 是否定义能力寄存器；能力位与 OP_TYPE/Precision 支持集合的对应关系 |
+| 寄存器/ISA 兼容版本 | 待确认 | SDK/Driver 判断寄存器布局和指令语义是否兼容 | 版本升级时新增字段、Reserved 位和旧软件兼容策略 |
+
+### 12.8 不纳入 ISA Spec 的纯实现参数
+
+以下参数由 RTL 微架构和 SoC 集成设计决定。只要不改变本规范定义的软件可见行为，就不在 ISA Spec 中冻结具体数值：
+
+- AXI `DATA_WIDTH`、`ID_WIDTH`、Burst 实现细节、Outstanding 深度和物理 AXI Master 数量；
+- DMA 内部 FIFO 深度、Job Queue 深度、仲裁器结构和流水级数；
+- NPU SRAM 的 Bank 数量、每 Bank 深度/宽度、端口数量和物理组织；
+- MAC/DPU 数量、乘法器阵列规模、Lane 物理数量和内部流水线级数；
+- 内部调度器状态机、Stripe/Block 内部 Context 数量及其物理实现；
+- 时钟频率、门控粒度、内部 CDC 结构等实现参数。
+
+如果上述实现参数会对软件形成可观察限制（例如 DMA 地址对齐、单次传输最大长度、可提交任务数量或复位完成时间），则只在对应的软件接口条目中定义该限制或行为，不要求 ISA Spec 描述其内部实现原因。
+
+### 12.9 本节优先待确认项
+
+建议按软件接口依赖关系优先确认以下事项：
+
+1. **外部地址模型**：NPU DMA 有效地址宽度、Base Pointer 与 Offset 组合规则、DMA 可访问的系统内存范围。
+2. **DMA 描述符语义**：LEN/SIZE/SKIP 单位、1D/2D/3D 地址生成公式、对齐要求和最大传输限制。
+3. **Tensor 配置边界**：Shape/Stride 字段位宽、最大维度、维度顺序和数据布局。
+4. **算子软件契约**：OP_TYPE/OP_MODE、每种算子的支持精度、输入/输出 Shape 限制、Broadcast 和融合激活语义。
+5. **量化语义**：Multiplier/Shift/Zero Point 格式、舍入/饱和规则、Activation Clip Range 与 MIN/MAX 的组合规则。
+6. **任务生命周期**：提交接受条件、DONE 的定义、状态 W1C 规则、错误码和 IRQ 清除语义。
+7. **复位契约**：复位期间任务/ DMA 的处理、复位完成判定以及复位后需要软件重写的配置。
+8. **能力发现与兼容性**：`NPU_ID`、能力寄存器（若需要）以及 ISA/寄存器版本兼容策略。
+
+## 13. 尚未确认 / 待验证事项
 
 | 待验证问题                                    | 当前缺少的证据                                                   | 建议验证方法                               | 状态  |
 | ---------------------------------------- | --------------------------------------------------------- | ------------------------------------ | --- |
@@ -1499,12 +1695,14 @@ CPU 收到 IRQ 后，通过 `nx.npu.read` 读取 `NPU_STATUS`、`NPU_EXEC_STATUS
 | 完成计数/事件 FIFO 是否需要扩展 | 当前 Sticky 位不能识别多个同类完成事件的数量或身份 | 根据驱动是否需要逐个确认提交结果决定是否增加计数器/FIFO | 待定 |
 | 全局错误/IRQ 清除语义 | First-Fault Capture、IRQ W1C 与硬件新事件置位的竞态 | RTL 仿真和波形检查 | 未开始 |
 | Compute/DMA 全局 DONE 的最终完成点                          | 需要结合新 DMA 的写响应和输出 Buffer 发布逻辑                             | RTL 追踪 + 波形验证                        | 未开始 |
+| Reset reset-domain 与 AXI outstanding 排空语义 | 当前为接口提案，尚无新 NPU reset-domain/AXI RTL 证据 | 仿真 Reset 与读写响应并发、队列清空、超时和重新初始化 | 未开始 |
+| DMA0 SIZE/SKIP 地址生成公式及计数基准 | 新 DMA 地址生成 RTL 尚未提供 | 冻结 2D/3D 的行/平面计数、stride/skip 公式和边界检查 | 未开始 |
 | 错误恢复和 DMA abort 语义                       | 当前只有全局错误上报建议，没有新 RTL 故障恢复状态机                                    | 定义错误后排空、停止、重试和复位行为                   | 未开始 |
 | CPU Cache Coherency                      | SoC Cache/DMA 一致性方案未提供                                    | 明确 coherent/non-coherent DMA 和驱动维护策略 | 未开始 |
 | M-mode/U-mode 访问策略                       | 当前未定义软件安全模型                                               | 结合 PMP、OS 和 DMA 地址保护设计确认             | 未开始 |
 | 中断 PLIC 连接和优先级                           | SoC 中断拓扑未提供                                               | 定义 IRQ 号、触发类型、优先级和清除流程               | 未开始 |
 
-## 13. 参考资料与源码定位
+## 14. 参考资料与源码定位
 
 | 类型      | 文档 / 文件 / 模块 / 符号                                                | 具体位置                                   | 支持的内容                                                                     |
 | ------- | ---------------------------------------------------------------- | -------------------------------------- | ------------------------------------------------------------------------- |
@@ -1548,6 +1746,8 @@ CPU 收到 IRQ 后，通过 `nx.npu.read` 读取 `NPU_STATUS`、`NPU_EXEC_STATUS
 - [x] 配置与执行分离，`nx.npu.config` 返回配置有效/无效。
 - [x] 计算任务统一使用 `nx.npu.start`；显式 DMA 使用独立 `nx.npu.dma.start`。
 - [x] 计算和显式 DMA 使用独立提交指令；DMA 参数全部来自配置寄存器，两类任务分别反压。
+- [x] 新增 `nx.npu.reset`，使用原 Reserved 指令编码 `0x4`，未修改已有指令编码。
+- [x] 补充 DMA0 控制寄存器、维度模式、Region 字段、长度/Size/Skip 及提交校验要求。
 - [x] 参考 U65 采用内部 Outstanding Operation/Stripe/Block 跟踪和全局状态/错误/IRQ；不向软件分配 Task ID。
 - [x] `nx.npu.read` 读取全局状态和错误信息；IRQ Sticky 汇总采用 W1C；全局错误清除与故障恢复策略绑定。
 - [x] IRQ Sticky 汇总采用 W1C；内部 Outstanding 资源在硬件完成后自动释放，不需要软件回收 内部 Stripe/Operation Context。
@@ -1559,4 +1759,4 @@ CPU 收到 IRQ 后，通过 `nx.npu.read` 读取 `NPU_STATUS`、`NPU_EXEC_STATUS
 - [ ] 新 NPU RTL 完成后逐项核对寄存器位宽、复位值、访问权限和执行行为。
 - [ ] 完成任务完成点、错误排空、IRQ 和 W1C 行为的 RTL 仿真及波形验证。
 
-**最终说明：**本文件是 NX NPU 自定义指令集与寄存器架构的 v0.6 设计提案。Arm U65 字段和编码只作为优先参考；新 NPU RTL 的实际能力、地址宽度、内部 SRAM 布局和算子支持范围冻结后，必须更新本规范并形成寄存器级 RTL 对照表。
+**最终说明：**本文件是 NX NPU 自定义指令集与寄存器架构的 v0.7 设计提案。Arm U65 字段和编码只作为优先参考；新 NPU RTL 的实际能力、地址宽度、内部 SRAM 布局和算子支持范围冻结后，必须更新本规范并形成寄存器级 RTL 对照表。
