@@ -60,7 +60,7 @@ def wiki_files():
         ]
         for name in names:
             path = parent / name
-            if name.startswith(".") or path == ROOT / "README.md" or path.is_symlink():
+            if name.startswith(".") or (parent == ROOT and name in {"README.md", "AGENTS.md"}) or path.is_symlink():
                 continue
             if path.suffix.lower() in ATTACHMENTS | {".md"} and not is_synced_discussion(path):
                 yield path.relative_to(ROOT)
