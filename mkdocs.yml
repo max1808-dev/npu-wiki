@@ -11,14 +11,18 @@ theme:
   custom_dir: web-assets/overrides
   language: zh
   palette:
-    - media: all
-      scheme: slate
+    - scheme: slate
       primary: honker
       accent: red
-    - media: screen
-      scheme: default
+      toggle:
+        icon: material/weather-sunny
+        name: 切换浅色模式
+    - scheme: default
       primary: indigo
       accent: indigo
+      toggle:
+        icon: material/weather-night
+        name: 切换深色模式
   features:
     - navigation.indexes
     - navigation.top
@@ -50,7 +54,9 @@ extra:
   waline_server_url: !ENV [WALINE_SERVER_URL, ""]
 
 extra_css:
+  - https://max1808-dev.github.io/security-boot-wiki/assets/wiki-toolbar.css
   - stylesheets/sidebar-icons.css?v=inplace-editor
 extra_javascript:
-  - javascripts/sidebar-icons.js?v=inplace-editor
+  - https://max1808-dev.github.io/security-boot-wiki/assets/wiki-toolbar.js
+  - javascripts/sidebar-icons.js?v=shared-toolbar
   - https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-chtml.js

@@ -61,7 +61,7 @@
     }
 
     if (controls.childElementCount) {
-      const appearance = title.parentElement.querySelector(".wiki-appearance-actions");
+      const appearance = title.parentElement.querySelector(".md-header__option");
       if (appearance) appearance.before(controls);
     }
   }
@@ -69,6 +69,8 @@
   setupSidebars();
 
   const documentActions = document.querySelector(".wiki-document-actions");
+  const palette = document.querySelector(".md-header .md-header__option");
+  if (documentActions && palette) palette.before(documentActions);
   function setupEditor(editor) {
     if (!editor || !documentActions) return;
     const openEditor = document.createElement("button");
